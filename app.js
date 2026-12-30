@@ -271,6 +271,19 @@
   }
 
   // Event Listeners
+
+  // Toggle lihat/sembunyikan password
+  const btnTogglePassword = el('btnTogglePassword');
+  if (btnTogglePassword) {
+    btnTogglePassword.addEventListener('click', () => {
+      const pwInput = el('loginPassword');
+      const isHidden = pwInput.type === 'password';
+      pwInput.type = isHidden ? 'text' : 'password';
+      el('iconEyeOpen').classList.toggle('hidden', isHidden);
+      el('iconEyeClosed').classList.toggle('hidden', !isHidden);
+      btnTogglePassword.setAttribute('aria-label', isHidden ? 'Sembunyikan password' : 'Lihat password');
+    });
+  }
   el('loginForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     el('loginError').classList.add('hidden');
