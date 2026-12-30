@@ -17,16 +17,54 @@
   let realtimeChannel = null;
   let activeMT = 'MT1';
   let tahunAktif = Number(cfg.TAHUN_AKTIF || 2026);
+  let isSyncingQueue = false;
 
-  let mtMap = {};         // { MT1: { id, tgl_mulai, tgl_selesai, ... } }
-  let stokRows = [];      // dari tabel stok_pupuk
+  let mtMap = {};          // { MT1: { id, tgl_mulai, tgl_selesai, ... } }
+  let stokRows = [];       // dari tabel stok_pupuk
   let monitoringRows = []; // dari view v_monitoring_pengawas
-  let petaniCache = [];   // dari tabel petani
-  let transaksiRows = []; // dari transaksi_penebusan
-  let mutasiRows = [];    // dari mutasi_stok
+  let petaniCache = [];    // dari tabel petani
+  let transaksiRows = [];  // dari transaksi_penebusan
+  let mutasiRows = [];     // dari mutasi_stok
   let parsedPdfRows = [];
 
   const el = (id) => document.getElementById(id);
+
+  function escapeHtml(val) {
+    return String(val ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function sanitizeCsvCell(val) {
+    const str = String(val ?? '');
+    const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+    return `"${safe.replace(/"/g, '""')}"`;
+  }
+
+  function debounce(fn, delay = 200) {
+    let timer = null;
+    return (...args) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => fn(...args), delay);
+    };
+  }
+
+  function setButtonLoading(btn, isLoading, loadingText = 'Memproses...') {
+    if (!btn) return;
+    if (isLoading) {
+      if (!btn.dataset.origText) btn.dataset.origText = btn.innerHTML;
+      btn.disabled = true;
+      btn.classList.add('opacity-60', 'cursor-not-allowed');
+      btn.innerHTML = escapeHtml(loadingText);
+    } else {
+      btn.disabled = false;
+      btn.classList.remove('opacity-60', 'cursor-not-allowed');
+      if (btn.dataset.origText) btn.innerHTML = btn.dataset.origText;
+    }
+  }
 
   function fmtKg(n) {
     return Number(n || 0).toLocaleString('id-ID', { maximumFractionDigits: 2 });
@@ -35,11 +73,27 @@
   function formatDateID(dateStr) {
     if (!dateStr) return '-';
     const d = new Date(dateStr.includes('T') ? dateStr : dateStr + 'T00:00:00');
+    if (Number.isNaN(d.getTime())) return '-';
     return d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
+  }
+
+  function diffDaysFromToday(dateStr) {
+    if (!dateStr) return null;
+    const parts = dateStr.split('-').map(Number);
+    if (parts.length !== 3) return null;
+    const targetUtc = Date.UTC(parts[0], parts[1] - 1, parts[2]);
+    const now = new Date();
+    const todayUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+    return Math.ceil((targetUtc - todayUtc) / 86400000);
+  }
+
+  function isNetworkError(message = '') {
+    return /fetch|network|failed to fetch|load failed|offline|timeout|abort/i.test(message);
   }
 
   function showToast(message, type = 'success') {
     const container = el('toast-container');
+    if (!container) return;
     const colors = {
       success: 'bg-emerald-700 text-white border-emerald-600',
       error: 'bg-red-600 text-white border-red-500',
@@ -47,13 +101,13 @@
     };
     const toast = document.createElement('div');
     toast.className = `pointer-events-auto px-4 py-3 rounded-xl shadow-lg border text-sm font-medium transition-all duration-300 transform translate-y-2 opacity-0 ${colors[type] || colors.success}`;
-    toast.textContent = message;
+    toast.textContent = String(message ?? '');
     container.appendChild(toast);
     requestAnimationFrame(() => toast.classList.remove('translate-y-2', 'opacity-0'));
     setTimeout(() => {
       toast.classList.add('opacity-0', 'translate-y-2');
       setTimeout(() => toast.remove(), 300);
-    }, 3200);
+    }, 3400);
   }
 
   let confirmCallback = null;
@@ -64,16 +118,16 @@
     el('confirm-modal').classList.add('flex');
     confirmCallback = onOk;
   }
-  el('confirm-cancel').addEventListener('click', () => {
+  function closeConfirmModal() {
     el('confirm-modal').classList.add('hidden');
     el('confirm-modal').classList.remove('flex');
     confirmCallback = null;
-  });
-  el('confirm-ok').addEventListener('click', () => {
-    el('confirm-modal').classList.add('hidden');
-    el('confirm-modal').classList.remove('flex');
-    if (confirmCallback) confirmCallback();
-    confirmCallback = null;
+  }
+  el('confirm-cancel').addEventListener('click', closeConfirmModal);
+  el('confirm-ok').addEventListener('click', async () => {
+    const cb = confirmCallback;
+    closeConfirmModal();
+    if (cb) await cb();
   });
 
   function buatIdempotencyKey(petaniId, mtId, jenisPupuk) {
@@ -91,6 +145,9 @@
 
   // ==================== NAVIGATION ====================
   window.switchTab = function switchTab(tabName) {
+    if (currentProfile?.role !== 'admin' && tabName !== 'dashboard') {
+      tabName = 'dashboard';
+    }
     document.querySelectorAll('.tab-content').forEach((s) => s.classList.add('hidden'));
     const target = el(`tab-${tabName}`);
     if (target) target.classList.remove('hidden');
@@ -118,8 +175,8 @@
       .eq('id', user.id)
       .single();
 
-    if (error) {
-      el('loginError').textContent = 'Profil user belum ada di public.profiles: ' + error.message;
+    if (error || !profile) {
+      el('loginError').textContent = 'Profil user belum ada di public.profiles: ' + (error?.message || 'Tidak ditemukan');
       el('loginError').classList.remove('hidden');
       await sb.auth.signOut();
       return;
@@ -130,6 +187,7 @@
     el('appScreen').classList.remove('hidden');
     el('headerSubtitle').textContent = `${profile.nama_lengkap} • KDKMP Padalarang`;
     terapkanHakAksesUI(profile.role);
+    window.switchTab('dashboard');
 
     await muatSemuaData();
     if (profile.role === 'admin') await sinkronkanAntrean();
@@ -145,71 +203,99 @@
   }
 
   async function loadMusimTanam() {
-    const { data } = await sb
+    const { data, error } = await sb
       .from('musim_tanam')
       .select('*')
       .eq('kios_id', currentProfile.kios_id)
       .eq('tahun', tahunAktif);
+    if (error) return showToast('Gagal memuat jadwal MT: ' + error.message, 'error');
     mtMap = {};
     (data || []).forEach((m) => { mtMap[m.kode_mt] = m; });
   }
 
   async function loadStok() {
-    const { data } = await sb
+    const { data, error } = await sb
       .from('stok_pupuk')
       .select('*')
       .eq('kios_id', currentProfile.kios_id)
       .order('jenis_pupuk');
+    if (error) return showToast('Gagal memuat stok: ' + error.message, 'error');
     stokRows = data || [];
   }
 
   async function loadMonitoring() {
-    const { data } = await sb
+    let query = sb
       .from('v_monitoring_pengawas')
       .select('*')
       .eq('tahun', tahunAktif)
       .eq('kode_mt', activeMT);
+
+    if (currentProfile?.kios_id) {
+      query = query.eq('kios_id', currentProfile.kios_id);
+    }
+
+    let { data, error } = await query;
+    if (error && /kios_id/i.test(error.message)) {
+      const fallback = await sb
+        .from('v_monitoring_pengawas')
+        .select('*')
+        .eq('tahun', tahunAktif)
+        .eq('kode_mt', activeMT);
+      data = fallback.data;
+      error = fallback.error;
+    }
+
+    if (error) return showToast('Gagal memuat monitoring: ' + error.message, 'error');
     monitoringRows = data || [];
   }
 
   async function loadPetaniCache() {
-    const { data } = await sb
+    const { data, error } = await sb
       .from('petani')
       .select('id, nik, nama, kelompok_tani, luas_tanam_ha')
       .eq('kios_id', currentProfile.kios_id)
       .order('nama');
+    if (error) return showToast('Gagal memuat data petani: ' + error.message, 'error');
     petaniCache = data || [];
   }
 
   async function loadTransaksi() {
-    const { data } = await sb
+    const mtIds = Object.values(mtMap).map((m) => m.id).filter(Boolean);
+    let query = sb
       .from('transaksi_penebusan')
       .select('id, created_at, petani_id, jenis_pupuk, jumlah_tebus_kg, dari_gudang_kg, dari_cadangan_kg, alokasi_ke_cadangan_kg, catatan, musim_tanam_id')
       .eq('kios_id', currentProfile.kios_id)
       .order('created_at', { ascending: false })
-      .limit(100);
+      .limit(200);
+
+    if (mtIds.length) {
+      query = query.in('musim_tanam_id', mtIds);
+    }
+
+    const { data, error } = await query;
+    if (error) return showToast('Gagal memuat transaksi: ' + error.message, 'error');
     transaksiRows = data || [];
   }
 
   async function loadMutasi() {
-    const { data } = await sb
+    const { data, error } = await sb
       .from('mutasi_stok')
       .select('*')
       .eq('kios_id', currentProfile.kios_id)
       .order('created_at', { ascending: false })
-      .limit(100);
+      .limit(200);
+    if (error) return showToast('Gagal memuat mutasi stok: ' + error.message, 'error');
     mutasiRows = data || [];
   }
 
-  // Agregasi monitoringRows menjadi per petani (Urea, NPK, Organik)
   function buildPetaniSummary() {
     const map = {};
     monitoringRows.forEach((r) => {
       if (!map[r.petani_id]) {
         map[r.petani_id] = {
           id: r.petani_id,
-          nik: r.nik,
-          nama: r.nama,
+          nik: r.nik || '',
+          nama: r.nama || '',
           kelompok: r.kelompok_tani || 'TANPA KELOMPOK',
           u: { kuota: 0, terpakai: 0, sisa: 0 },
           n: { kuota: 0, terpakai: 0, sisa: 0 },
@@ -228,7 +314,7 @@
       const totalTerpakai = p.u.terpakai + p.n.terpakai + p.o.terpakai;
       const totalSisa = p.u.sisa + p.n.sisa + p.o.sisa;
       let status = 'BELUM';
-      if (totalKuota > 0 && totalSisa === 0) status = 'LUNAS';
+      if (totalKuota > 0 && totalSisa <= 0) status = 'LUNAS';
       else if (totalTerpakai > 0 && totalSisa > 0) status = 'SEBAGIAN';
       return { ...p, totalKuota, totalTerpakai, totalSisa, status };
     });
@@ -253,7 +339,6 @@
   }
 
   function renderDashboard(summaryList) {
-    // 1. Cards per Pupuk
     const colorMap = {
       UREA: { border: 'border-blue-200', badge: 'bg-blue-100 text-blue-700', text: 'text-blue-700' },
       NPK: { border: 'border-emerald-200', badge: 'bg-emerald-100 text-emerald-700', text: 'text-emerald-700' },
@@ -274,7 +359,7 @@
       return `
         <div class="bg-white rounded-2xl p-5 border ${c.border} shadow-sm flex flex-col gap-3">
           <div class="flex items-center justify-between">
-            <span class="px-2.5 py-1 rounded-lg text-xs font-bold ${c.badge}">${jenis}</span>
+            <span class="px-2.5 py-1 rounded-lg text-xs font-bold ${c.badge}">${escapeHtml(jenis)}</span>
             <span class="text-xs text-slate-500">1 Karung = 50 kg</span>
           </div>
           <div class="grid grid-cols-2 gap-3 pt-1">
@@ -293,7 +378,6 @@
       `;
     }).join('');
 
-    // 2. Overall Stats
     const totalPetani = summaryList.length;
     const totalLunas = summaryList.filter((p) => p.status === 'LUNAS').length;
     const belumLunas = summaryList.filter((p) => p.status !== 'LUNAS' && p.totalKuota > 0);
@@ -307,30 +391,30 @@
     el('stat-petani-lunas').textContent = `${totalLunas} / ${totalPetani}`;
     el('stat-petani-bar').style.width = `${pct}%`;
 
-    // 3. Season Banner
+    // Season Banner
     const mtObj = mtMap[activeMT];
     const banner = el('season-banner');
     const navBadge = el('nav-alert-badge');
     if (mtObj) {
-      const daysLeft = Math.ceil((new Date(mtObj.tgl_selesai + 'T00:00:00') - new Date()) / 86400000);
-      if (daysLeft <= 60 && daysLeft >= 0 && belumLunas.length > 0) {
+      const daysLeft = diffDaysFromToday(mtObj.tgl_selesai);
+      if (daysLeft !== null && daysLeft <= 60 && daysLeft >= 0 && belumLunas.length > 0) {
         navBadge.textContent = belumLunas.length;
         navBadge.classList.remove('hidden');
         banner.className = 'rounded-2xl p-4 sm:p-5 border border-amber-300 bg-amber-50 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm';
         banner.innerHTML = `
           <div>
-            <div class="font-bold text-amber-900 text-sm sm:text-base">PERINGATAN 2 BULAN TERAKHIR: Sisa ${daysLeft} hari menuju akhir ${activeMT}!</div>
-            <p class="text-xs text-amber-800 mt-1">Periode: ${formatDateID(mtObj.tgl_mulai)} s/d ${formatDateID(mtObj.tgl_selesai)}. Terdapat <strong>${belumLunas.length} petani</strong> yang belum menebus lunas.</p>
+            <div class="font-bold text-amber-900 text-sm sm:text-base">PERINGATAN 2 BULAN TERAKHIR: Sisa ${daysLeft} hari menuju akhir ${escapeHtml(activeMT)}!</div>
+            <p class="text-xs text-amber-800 mt-1">Periode: ${escapeHtml(formatDateID(mtObj.tgl_mulai))} s/d ${escapeHtml(formatDateID(mtObj.tgl_selesai))}. Terdapat <strong>${belumLunas.length} petani</strong> yang belum menebus lunas.</p>
           </div>
           ${currentProfile.role === 'admin' ? `<button onclick="window.switchTab('pengaturan')" class="px-3.5 py-2 bg-white border border-amber-300 text-amber-800 rounded-xl text-xs font-semibold hover:bg-amber-100 transition whitespace-nowrap">Atur Jadwal MT</button>` : ''}
         `;
-      } else if (daysLeft < 0) {
+      } else if (daysLeft !== null && daysLeft < 0) {
         navBadge.classList.add('hidden');
         banner.className = 'rounded-2xl p-4 sm:p-5 border border-red-200 bg-red-50 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm';
         banner.innerHTML = `
           <div>
-            <div class="font-bold text-red-800 text-sm sm:text-base">${activeMT} Telah Berakhir (${Math.abs(daysLeft)} hari yang lalu)</div>
-            <p class="text-xs text-red-700 mt-1">Periode: ${formatDateID(mtObj.tgl_mulai)} s/d ${formatDateID(mtObj.tgl_selesai)}. Terdapat <strong>${belumLunas.length} petani</strong> belum lunas.</p>
+            <div class="font-bold text-red-800 text-sm sm:text-base">${escapeHtml(activeMT)} Telah Berakhir (${Math.abs(daysLeft)} hari yang lalu)</div>
+            <p class="text-xs text-red-700 mt-1">Periode: ${escapeHtml(formatDateID(mtObj.tgl_mulai))} s/d ${escapeHtml(formatDateID(mtObj.tgl_selesai))}. Terdapat <strong>${belumLunas.length} petani</strong> belum lunas.</p>
           </div>
         `;
       } else {
@@ -338,24 +422,25 @@
         banner.className = 'rounded-2xl p-4 sm:p-5 border border-emerald-200 bg-emerald-50 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm';
         banner.innerHTML = `
           <div>
-            <div class="font-bold text-emerald-900 text-sm sm:text-base">${activeMT} Sedang Berjalan (Sisa ${daysLeft} hari lagi)</div>
-            <p class="text-xs text-emerald-700 mt-1">Periode: ${formatDateID(mtObj.tgl_mulai)} s/d ${formatDateID(mtObj.tgl_selesai)}. Peringatan otomatis aktif jika sisa waktu &le; 60 hari.</p>
+            <div class="font-bold text-emerald-900 text-sm sm:text-base">${escapeHtml(activeMT)} Sedang Berjalan (Sisa ${daysLeft ?? '-'} hari lagi)</div>
+            <p class="text-xs text-emerald-700 mt-1">Periode: ${escapeHtml(formatDateID(mtObj.tgl_mulai))} s/d ${escapeHtml(formatDateID(mtObj.tgl_selesai))}. Peringatan otomatis aktif jika sisa waktu &le; 60 hari.</p>
           </div>
         `;
       }
     } else {
+      navBadge.classList.add('hidden');
       banner.className = 'rounded-2xl p-4 border border-slate-200 bg-white text-xs text-slate-600';
       banner.textContent = `Jadwal ${activeMT} tahun ${tahunAktif} belum diatur.`;
     }
 
-    // 4. Dropdown Kelompok Tani
+    // Dropdown Kelompok Tani
     const groups = [...new Set(summaryList.map((p) => p.kelompok))].sort();
     const selDash = el('dash-filter-kelompok');
     const prevVal = selDash.value;
-    selDash.innerHTML = `<option value="ALL">Semua Kelompok</option>` + groups.map((g) => `<option value="${g}">${g}</option>`).join('');
+    selDash.innerHTML = `<option value="ALL">Semua Kelompok</option>` + groups.map((g) => `<option value="${escapeHtml(g)}">${escapeHtml(g)}</option>`).join('');
     if (groups.includes(prevVal)) selDash.value = prevVal;
 
-    // 5. Rekap per Kelompok Tani
+    // Rekap per Kelompok Tani
     const grpMap = {};
     summaryList.forEach((p) => {
       if (!grpMap[p.kelompok]) {
@@ -372,16 +457,16 @@
       .sort((a, b) => a.kelompok.localeCompare(b.kelompok))
       .map((g) => `
         <tr class="hover:bg-slate-50">
-          <td class="px-5 py-3 font-semibold text-slate-800">${g.kelompok}</td>
+          <td class="px-5 py-3 font-semibold text-slate-800">${escapeHtml(g.kelompok)}</td>
           <td class="px-4 py-3 text-right">${g.count}</td>
           <td class="px-4 py-3 text-right">${fmtKg(g.kuota)}</td>
           <td class="px-4 py-3 text-right">${fmtKg(g.terpakai)}</td>
           <td class="px-4 py-3 text-right font-bold text-slate-800">${fmtKg(g.sisa)}</td>
           <td class="px-4 py-3 text-right ${g.belumLunas > 0 ? 'text-amber-700 font-bold' : 'text-emerald-700'}">${g.belumLunas}</td>
         </tr>
-      `).join('') || `<tr><td colspan="6" class="px-5 py-6 text-center text-xs text-slate-400">Belum ada data kuota di ${activeMT}.</td></tr>`;
+      `).join('') || `<tr><td colspan="6" class="px-5 py-6 text-center text-xs text-slate-400">Belum ada data kuota di ${escapeHtml(activeMT)}.</td></tr>`;
 
-    // 6. Tabel Monitoring Detail
+    // Tabel Monitoring Detail
     const q = (el('warning-search').value || '').toLowerCase();
     const fKel = el('dash-filter-kelompok').value;
     const fSt = el('dash-filter-status').value;
@@ -409,19 +494,25 @@
       if (p.status === 'LUNAS') badge = '<span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">Lunas</span>';
       return `
         <tr class="hover:bg-slate-50">
-          <td class="px-4 py-3 text-xs text-slate-600">${p.kelompok}</td>
+          <td class="px-4 py-3 text-xs text-slate-600">${escapeHtml(p.kelompok)}</td>
           <td class="px-4 py-3">
-            <div class="font-semibold text-slate-800">${p.nama}</div>
-            <div class="text-[11px] font-mono text-slate-400">${p.nik}</div>
+            <div class="font-semibold text-slate-800">${escapeHtml(p.nama)}</div>
+            <div class="text-[11px] font-mono text-slate-400">${escapeHtml(p.nik)}</div>
           </td>
           <td class="px-3 py-3 text-right font-medium text-blue-700">${fmtKg(p.u.sisa)} kg</td>
           <td class="px-3 py-3 text-right font-medium text-emerald-700">${fmtKg(p.n.sisa)} kg</td>
           <td class="px-3 py-3 text-right font-medium text-amber-700">${fmtKg(p.o.sisa)} kg</td>
           <td class="px-3 py-3 text-center">${badge}</td>
-          ${isAdmin ? `<td class="px-4 py-3 text-right"><button onclick="window.quickTebus('${p.id}')" class="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-lg text-xs font-semibold transition">Tebus</button></td>` : ''}
+          ${isAdmin ? `<td class="px-4 py-3 text-right"><button type="button" data-quick-tebus="${escapeHtml(p.id)}" class="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-lg text-xs font-semibold transition">Tebus</button></td>` : ''}
         </tr>
       `;
     }).join('') || `<tr><td colspan="${isAdmin ? 7 : 6}" class="px-5 py-8 text-center text-xs text-slate-400">Tidak ada petani yang cocok.</td></tr>`;
+
+    if (isAdmin) {
+      el('warning-table-body').querySelectorAll('[data-quick-tebus]').forEach((btn) => {
+        btn.addEventListener('click', () => window.quickTebus(btn.dataset.quickTebus));
+      });
+    }
   }
 
   // ==================== TRANSAKSI PANEL ====================
@@ -442,12 +533,12 @@
           (Number(t.alokasi_ke_cadangan_kg) > 0 ? `<div class="text-[11px] text-amber-700 mt-0.5">+${fmtKg(t.alokasi_ke_cadangan_kg)} kg ke Cadangan</div>` : '');
       return `
         <tr class="hover:bg-slate-50">
-          <td class="px-4 py-3 text-xs text-slate-500 whitespace-nowrap">${formatDateID(t.created_at)}</td>
+          <td class="px-4 py-3 text-xs text-slate-500 whitespace-nowrap">${escapeHtml(formatDateID(t.created_at))}</td>
           <td class="px-4 py-3">
-            <div class="font-medium text-slate-800">${p ? p.nama : 'Petani'}</div>
-            ${t.catatan ? `<div class="text-[11px] text-slate-400">${t.catatan}</div>` : ''}
+            <div class="font-medium text-slate-800">${escapeHtml(p ? p.nama : 'Petani')}</div>
+            ${t.catatan ? `<div class="text-[11px] text-slate-400">${escapeHtml(t.catatan)}</div>` : ''}
           </td>
-          <td class="px-4 py-3 text-xs font-semibold">${t.jenis_pupuk}</td>
+          <td class="px-4 py-3 text-xs font-semibold">${escapeHtml(t.jenis_pupuk)}</td>
           <td class="px-4 py-3 text-right font-bold">${fmtKg(t.jumlah_tebus_kg)} kg</td>
           <td class="px-4 py-3">${sumberBadge}</td>
         </tr>
@@ -481,16 +572,16 @@
     buildPetaniSummary().forEach((s) => { sumMap[s.id] = s; });
 
     const hits = petaniCache
-      .filter((p) => p.nama.toLowerCase().includes(q) || p.nik.includes(q))
+      .filter((p) => (p.nama || '').toLowerCase().includes(q) || (p.nik || '').includes(q))
       .slice(0, 15);
 
     dropdown.innerHTML = hits.map((p) => {
       const s = sumMap[p.id];
       return `
-        <button type="button" onclick="window.selectPetaniForTx('${p.id}')" class="w-full text-left px-3.5 py-2.5 hover:bg-emerald-50 transition flex items-center justify-between gap-2">
+        <button type="button" data-select-petani="${escapeHtml(p.id)}" class="w-full text-left px-3.5 py-2.5 hover:bg-emerald-50 transition flex items-center justify-between gap-2">
           <div>
-            <div class="text-sm font-semibold text-slate-800">${p.nama}</div>
-            <div class="text-[11px] font-mono text-slate-500">${p.nik} &bull; ${p.kelompok_tani || '-'}</div>
+            <div class="text-sm font-semibold text-slate-800">${escapeHtml(p.nama)}</div>
+            <div class="text-[11px] font-mono text-slate-500">${escapeHtml(p.nik)} &bull; ${escapeHtml(p.kelompok_tani || '-')}</div>
           </div>
           <div class="text-right text-[10px] leading-tight shrink-0">
             <div class="text-blue-700 font-semibold">U: ${fmtKg(s?.u.sisa || 0)}</div>
@@ -500,11 +591,15 @@
         </button>
       `;
     }).join('') || `<div class="p-3 text-xs text-slate-500 text-center">Petani tidak ditemukan.</div>`;
+
+    dropdown.querySelectorAll('[data-select-petani]').forEach((btn) => {
+      btn.addEventListener('click', () => window.selectPetaniForTx(btn.dataset.selectPetani));
+    });
     dropdown.classList.remove('hidden');
   }
 
   searchInput.addEventListener('focus', () => renderAutocomplete(searchInput.value));
-  searchInput.addEventListener('input', () => renderAutocomplete(searchInput.value));
+  searchInput.addEventListener('input', debounce(() => renderAutocomplete(searchInput.value), 150));
   document.addEventListener('click', (e) => {
     if (!searchInput.contains(e.target) && !dropdown.contains(e.target)) dropdown.classList.add('hidden');
   });
@@ -554,7 +649,7 @@
     const groups = [...new Set(petaniCache.map((p) => p.kelompok_tani || 'TANPA KELOMPOK'))].sort();
     const sel = el('filter-petani-kelompok');
     const prev = sel.value;
-    sel.innerHTML = `<option value="ALL">Semua Kelompok</option>` + groups.map((g) => `<option value="${g}">${g}</option>`).join('');
+    sel.innerHTML = `<option value="ALL">Semua Kelompok</option>` + groups.map((g) => `<option value="${escapeHtml(g)}">${escapeHtml(g)}</option>`).join('');
     if (groups.includes(prev)) sel.value = prev;
 
     const sumMap = {};
@@ -566,7 +661,7 @@
     const list = petaniCache.filter((p) => {
       const grp = p.kelompok_tani || 'TANPA KELOMPOK';
       if (fKel !== 'ALL' && grp !== fKel) return false;
-      if (q && !(p.nama.toLowerCase().includes(q) || p.nik.includes(q))) return false;
+      if (q && !((p.nama || '').toLowerCase().includes(q) || (p.nik || '').includes(q))) return false;
       return true;
     });
 
@@ -581,10 +676,10 @@
       return `
         <tr class="hover:bg-slate-50">
           <td class="px-4 py-3 text-xs text-slate-400">${idx + 1}</td>
-          <td class="px-4 py-3 text-xs text-slate-600">${p.kelompok_tani || 'TANPA KELOMPOK'}</td>
+          <td class="px-4 py-3 text-xs text-slate-600">${escapeHtml(p.kelompok_tani || 'TANPA KELOMPOK')}</td>
           <td class="px-4 py-3">
-            <div class="font-semibold text-slate-800">${p.nama}</div>
-            <div class="text-[11px] font-mono text-slate-500">${p.nik}</div>
+            <div class="font-semibold text-slate-800">${escapeHtml(p.nama)}</div>
+            <div class="text-[11px] font-mono text-slate-500">${escapeHtml(p.nik)}</div>
           </td>
           <td class="px-4 py-3 text-right text-xs"><strong class="text-blue-700">${fmtKg(s?.u.sisa || 0)}</strong> / ${fmtKg(s?.u.kuota || 0)}</td>
           <td class="px-4 py-3 text-right text-xs"><strong class="text-emerald-700">${fmtKg(s?.n.sisa || 0)}</strong> / ${fmtKg(s?.n.kuota || 0)}</td>
@@ -598,11 +693,11 @@
   function renderMutasiTable() {
     el('stok-history-body').innerHTML = mutasiRows.map((m) => `
       <tr class="hover:bg-slate-50">
-        <td class="px-4 py-3 text-xs text-slate-500 whitespace-nowrap">${formatDateID(m.created_at)}</td>
-        <td class="px-4 py-3 text-xs font-bold">${m.jenis_pupuk}</td>
+        <td class="px-4 py-3 text-xs text-slate-500 whitespace-nowrap">${escapeHtml(formatDateID(m.created_at))}</td>
+        <td class="px-4 py-3 text-xs font-bold">${escapeHtml(m.jenis_pupuk)}</td>
         <td class="px-4 py-3 text-xs">${m.tipe === 'MASUK_GUDANG' ? '<span class="text-emerald-700 font-semibold">Stok Masuk</span>' : '<span class="text-amber-700 font-semibold">Buka ke Cadangan</span>'}</td>
         <td class="px-4 py-3 text-right font-bold">${fmtKg(m.jumlah_kg)} kg</td>
-        <td class="px-4 py-3 text-xs text-slate-600">${m.catatan || '-'}</td>
+        <td class="px-4 py-3 text-xs text-slate-600">${escapeHtml(m.catatan || '-')}</td>
       </tr>
     `).join('') || `<tr><td colspan="5" class="px-5 py-8 text-center text-xs text-slate-400">Belum ada riwayat mutasi stok.</td></tr>`;
   }
@@ -617,8 +712,18 @@
   }
 
   // ==================== OFFLINE QUEUE & REALTIME ====================
-  function ambilAntrean() { return JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]'); }
-  function simpanAntrean(items) { localStorage.setItem(QUEUE_KEY, JSON.stringify(items)); updateQueueBadge(); }
+  function ambilAntrean() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]');
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+  function simpanAntrean(items) {
+    localStorage.setItem(QUEUE_KEY, JSON.stringify(items));
+    updateQueueBadge();
+  }
   function updateQueueBadge() {
     const q = ambilAntrean().length;
     const b = el('queueBadge');
@@ -643,18 +748,36 @@
   }
 
   async function sinkronkanAntrean() {
-    if (!navigator.onLine || !currentUser || currentProfile?.role !== 'admin') return;
+    if (isSyncingQueue || !navigator.onLine || !currentUser || currentProfile?.role !== 'admin') return;
     const queue = ambilAntrean();
     if (!queue.length) return;
+
+    isSyncingQueue = true;
     const sisa = [];
-    for (const item of queue) {
-      const res = await simpanPenebusanSupabase(item);
-      if (!res.ok && /fetch|network|failed/i.test(res.error || '')) sisa.push(item);
-    }
-    simpanAntrean(sisa);
-    if (sisa.length < queue.length) {
-      showToast('Antrean transaksi offline berhasil disinkronkan!', 'success');
-      await muatSemuaData();
+    let berhasil = 0;
+    const gagalBisnis = [];
+
+    try {
+      for (const item of queue) {
+        const res = await simpanPenebusanSupabase(item);
+        if (res.ok) {
+          berhasil += 1;
+        } else if (isNetworkError(res.error || '')) {
+          sisa.push(item);
+        } else {
+          gagalBisnis.push(res.error || 'Ditolak server');
+        }
+      }
+      simpanAntrean(sisa);
+      if (berhasil > 0) {
+        showToast(`${berhasil} antrean transaksi offline berhasil disinkronkan!`, 'success');
+        await muatSemuaData();
+      }
+      if (gagalBisnis.length > 0) {
+        showToast(`${gagalBisnis.length} transaksi antrean ditolak server: ${gagalBisnis[0]}`, 'error');
+      }
+    } finally {
+      isSyncingQueue = false;
     }
   }
 
@@ -682,17 +805,23 @@
   // Login
   el('loginForm').addEventListener('submit', async (e) => {
     e.preventDefault();
+    const btn = el('btnLogin');
     el('loginError').classList.add('hidden');
-    const { data, error } = await sb.auth.signInWithPassword({
-      email: el('loginEmail').value.trim(),
-      password: el('loginPassword').value
-    });
-    if (error) {
-      el('loginError').textContent = error.message;
-      el('loginError').classList.remove('hidden');
-      return;
+    setButtonLoading(btn, true, 'Masuk...');
+    try {
+      const { data, error } = await sb.auth.signInWithPassword({
+        email: el('loginEmail').value.trim(),
+        password: el('loginPassword').value
+      });
+      if (error) {
+        el('loginError').textContent = error.message;
+        el('loginError').classList.remove('hidden');
+        return;
+      }
+      await loadProfileAndInit(data.user);
+    } finally {
+      setButtonLoading(btn, false);
     }
-    await loadProfileAndInit(data.user);
   });
 
   // Logout
@@ -711,14 +840,14 @@
   });
 
   // Filter & Search Dashboard
-  ['dash-filter-kelompok', 'dash-filter-status', 'dash-sort', 'warning-search'].forEach((id) => {
-    el(id).addEventListener(id === 'warning-search' ? 'input' : 'change', () => renderDashboard(buildPetaniSummary()));
+  ['dash-filter-kelompok', 'dash-filter-status', 'dash-sort'].forEach((id) => {
+    el(id).addEventListener('change', () => renderDashboard(buildPetaniSummary()));
   });
+  el('warning-search').addEventListener('input', debounce(() => renderDashboard(buildPetaniSummary()), 180));
 
   // Filter Petani
-  ['search-petani', 'filter-petani-kelompok'].forEach((id) => {
-    el(id).addEventListener(id === 'search-petani' ? 'input' : 'change', () => renderPetaniTable(buildPetaniSummary()));
-  });
+  el('filter-petani-kelompok').addEventListener('change', () => renderPetaniTable(buildPetaniSummary()));
+  el('search-petani').addEventListener('input', debounce(() => renderPetaniTable(buildPetaniSummary()), 180));
 
   // Filter Transaksi
   el('filter-tx-jenis').addEventListener('change', renderTransaksiPanel);
@@ -742,6 +871,19 @@
     const sumber = el('tx-sumber').value;
     const alokasi = sumber === 'gudang' ? Number(el('tx-alokasi').value || 0) : 0;
 
+    if (!Number.isFinite(jumlah) || jumlah <= 0) {
+      return showToast('Jumlah penebusan harus lebih dari 0 kg!', 'error');
+    }
+    if (!Number.isFinite(alokasi) || alokasi < 0) {
+      return showToast('Alokasi cadangan tidak valid!', 'error');
+    }
+
+    const sum = buildPetaniSummary().find((x) => x.id === petaniId);
+    const sisaKuota = jenis === 'UREA' ? sum?.u.sisa : (jenis === 'NPK' ? sum?.n.sisa : sum?.o.sisa);
+    if (typeof sisaKuota === 'number' && jumlah > sisaKuota) {
+      return showToast(`Jumlah (${fmtKg(jumlah)} kg) melebihi sisa kuota ${jenis} (${fmtKg(sisaKuota)} kg)!`, 'error');
+    }
+
     const payload = {
       idempotencyKey: buatIdempotencyKey(petaniId, mtObj.id, jenis),
       petaniId,
@@ -761,14 +903,28 @@
       return showToast('Offline: transaksi disimpan ke antrean lokal.', 'warning');
     }
 
-    const res = await simpanPenebusanSupabase(payload);
-    if (!res.ok) return showToast('Gagal: ' + res.error, 'error');
+    const submitBtn = e.target.querySelector('button[type="submit"]');
+    setButtonLoading(submitBtn, true, 'Menyimpan...');
+    try {
+      const res = await simpanPenebusanSupabase(payload);
+      if (!res.ok) {
+        if (isNetworkError(res.error || '')) {
+          const q = ambilAntrean();
+          q.push(payload);
+          simpanAntrean(q);
+          return showToast('Koneksi bermasalah: transaksi masuk antrean lokal.', 'warning');
+        }
+        return showToast('Gagal: ' + res.error, 'error');
+      }
 
-    el('tx-jumlah').value = '';
-    el('tx-alokasi').value = 0;
-    el('tx-catatan').value = '';
-    showToast('Transaksi penebusan berhasil disimpan!', 'success');
-    await muatSemuaData();
+      el('tx-jumlah').value = '';
+      el('tx-alokasi').value = 0;
+      el('tx-catatan').value = '';
+      showToast('Transaksi penebusan berhasil disimpan!', 'success');
+      await muatSemuaData();
+    } finally {
+      setButtonLoading(submitBtn, false);
+    }
   });
 
   // Buka 1 Karung Manual ke Cadangan
@@ -776,16 +932,35 @@
     const jenis = el('manual-transfer-jenis').value;
     const curr = stokRows.find((x) => x.jenis_pupuk === jenis);
     if (!curr || Number(curr.stok_gudang_kg) < 50) return showToast(`Stok gudang ${jenis} kurang dari 50 kg!`, 'error');
+
     showConfirm(`Buka 1 Karung ${jenis} (50 kg)?`, `50 kg ${jenis} dipindahkan dari Gudang ke Stok Cadangan.`, async () => {
-      await sb.from('stok_pupuk').update({
-        stok_gudang_kg: Number(curr.stok_gudang_kg) - 50,
-        stok_cadangan_kg: Number(curr.stok_cadangan_kg) + 50,
-        updated_at: new Date().toISOString()
-      }).eq('id', curr.id);
-      await sb.from('mutasi_stok').insert({
-        kios_id: currentProfile.kios_id, jenis_pupuk: jenis, tipe: 'BUKA_KARUNG_KE_CADANGAN',
-        jumlah_kg: 50, catatan: 'Buka 1 karung manual ke cadangan', created_by: currentUser.id
+      // Utamakan RPC atomik jika tersedia di Supabase
+      const { error: rpcErr } = await sb.rpc('buka_karung_cadangan', {
+        p_jenis_pupuk: jenis,
+        p_jumlah_kg: 50,
+        p_catatan: 'Buka 1 karung manual ke cadangan'
       });
+
+      if (rpcErr && !/could not find the function|does not exist/i.test(rpcErr.message)) {
+        return showToast('Gagal memindahkan stok: ' + rpcErr.message, 'error');
+      }
+
+      if (rpcErr) {
+        // Fallback jika RPC belum dibuat
+        const { error: updErr } = await sb.from('stok_pupuk').update({
+          stok_gudang_kg: Number(curr.stok_gudang_kg) - 50,
+          stok_cadangan_kg: Number(curr.stok_cadangan_kg) + 50,
+          updated_at: new Date().toISOString()
+        }).eq('id', curr.id);
+        if (updErr) return showToast('Gagal update stok: ' + updErr.message, 'error');
+
+        const { error: insErr } = await sb.from('mutasi_stok').insert({
+          kios_id: currentProfile.kios_id, jenis_pupuk: jenis, tipe: 'BUKA_KARUNG_KE_CADANGAN',
+          jumlah_kg: 50, catatan: 'Buka 1 karung manual ke cadangan', created_by: currentUser.id
+        });
+        if (insErr) showToast('Stok berubah, tetapi gagal mencatat mutasi: ' + insErr.message, 'warning');
+      }
+
       showToast(`1 karung ${jenis} (50 kg) masuk ke Cadangan!`, 'success');
       await muatSemuaData();
     });
@@ -794,31 +969,55 @@
   // Stok Masuk Gudang
   el('stok-karung').addEventListener('input', (e) => {
     const k = parseInt(e.target.value || 0, 10);
-    el('stok-preview-kg').textContent = `${k * 50} kg`;
+    el('stok-preview-kg').textContent = `${k > 0 ? k * 50 : 0} kg`;
   });
 
   el('form-stok-masuk').addEventListener('submit', async (e) => {
     e.preventDefault();
     const jenis = el('stok-jenis').value;
     const karung = parseInt(el('stok-karung').value, 10);
+    if (!Number.isInteger(karung) || karung <= 0) return showToast('Jumlah karung harus angka bulat > 0!', 'error');
+
     const kg = karung * 50;
     const ket = el('stok-ket').value.trim() || `Stok Masuk ${karung} karung`;
     const curr = stokRows.find((x) => x.jenis_pupuk === jenis);
-    if (!curr) return;
+    if (!curr) return showToast(`Data stok ${jenis} tidak ditemukan.`, 'error');
 
-    await sb.from('stok_pupuk').update({
-      stok_gudang_kg: Number(curr.stok_gudang_kg) + kg,
-      updated_at: new Date().toISOString()
-    }).eq('id', curr.id);
-    await sb.from('mutasi_stok').insert({
-      kios_id: currentProfile.kios_id, jenis_pupuk: jenis, tipe: 'MASUK_GUDANG',
-      jumlah_kg: kg, catatan: ket, created_by: currentUser.id
-    });
-    el('stok-karung').value = '';
-    el('stok-preview-kg').textContent = '0 kg';
-    el('stok-ket').value = '';
-    showToast(`+${karung} karung ${jenis} (${kg} kg) ditambahkan.`, 'success');
-    await muatSemuaData();
+    const submitBtn = e.target.querySelector('button[type="submit"]');
+    setButtonLoading(submitBtn, true, 'Menyimpan...');
+    try {
+      const { error: rpcErr } = await sb.rpc('tambah_stok_gudang', {
+        p_jenis_pupuk: jenis,
+        p_jumlah_kg: kg,
+        p_catatan: ket
+      });
+
+      if (rpcErr && !/could not find the function|does not exist/i.test(rpcErr.message)) {
+        return showToast('Gagal menambah stok: ' + rpcErr.message, 'error');
+      }
+
+      if (rpcErr) {
+        const { error: updErr } = await sb.from('stok_pupuk').update({
+          stok_gudang_kg: Number(curr.stok_gudang_kg) + kg,
+          updated_at: new Date().toISOString()
+        }).eq('id', curr.id);
+        if (updErr) return showToast('Gagal update stok: ' + updErr.message, 'error');
+
+        const { error: insErr } = await sb.from('mutasi_stok').insert({
+          kios_id: currentProfile.kios_id, jenis_pupuk: jenis, tipe: 'MASUK_GUDANG',
+          jumlah_kg: kg, catatan: ket, created_by: currentUser.id
+        });
+        if (insErr) showToast('Stok bertambah, tetapi gagal mencatat mutasi: ' + insErr.message, 'warning');
+      }
+
+      el('stok-karung').value = '';
+      el('stok-preview-kg').textContent = '0 kg';
+      el('stok-ket').value = '';
+      showToast(`+${karung} karung ${jenis} (${kg} kg) ditambahkan.`, 'success');
+      await muatSemuaData();
+    } finally {
+      setButtonLoading(submitBtn, false);
+    }
   });
 
   // Simpan Jadwal Musim Tanam
@@ -831,33 +1030,49 @@
       tgl_mulai: el(`${k.toLowerCase()}-start`).value,
       tgl_selesai: el(`${k.toLowerCase()}-end`).value
     }));
-    const { error } = await sb.from('musim_tanam').upsert(rows, { onConflict: 'kios_id,tahun,kode_mt' });
-    if (error) return showToast('Gagal menyimpan jadwal: ' + error.message, 'error');
-    showToast('Jadwal musim tanam berhasil disimpan!', 'success');
-    await loadMusimTanam();
-    renderAll();
+    const invalid = rows.find((r) => r.tgl_selesai < r.tgl_mulai);
+    if (invalid) return showToast(`Tanggal berakhir ${invalid.kode_mt} tidak boleh sebelum tanggal mulai!`, 'error');
+
+    const submitBtn = e.target.querySelector('button[type="submit"]');
+    setButtonLoading(submitBtn, true, 'Menyimpan...');
+    try {
+      const { error } = await sb.from('musim_tanam').upsert(rows, { onConflict: 'kios_id,tahun,kode_mt' });
+      if (error) return showToast('Gagal menyimpan jadwal: ' + error.message, 'error');
+      showToast('Jadwal musim tanam berhasil disimpan!', 'success');
+      await loadMusimTanam();
+      renderAll();
+    } finally {
+      setButtonLoading(submitBtn, false);
+    }
   });
 
-  // Export CSV Monitoring
+  // Export CSV Monitoring (CSV Formula Injection Safe)
   el('btnExportCsv').addEventListener('click', () => {
     const header = ['Kelompok Tani', 'NIK', 'Nama', 'MT', 'Pupuk', 'Kuota (kg)', 'Terpakai (kg)', 'Sisa (kg)', 'Belum Menebus'];
     const lines = [header.join(',')];
     monitoringRows.forEach((r) => {
       lines.push([
-        `"${(r.kelompok_tani || '').replace(/"/g, '""')}"`,
-        `"'${r.nik}"`,
-        `"${(r.nama || '').replace(/"/g, '""')}"`,
-        r.kode_mt, r.jenis_pupuk, r.kuota_kg, r.terpakai_kg, r.sisa_kuota_kg, r.belum_menebus ? 'YA' : 'TIDAK'
+        sanitizeCsvCell(r.kelompok_tani || ''),
+        sanitizeCsvCell(`'${r.nik || ''}`),
+        sanitizeCsvCell(r.nama || ''),
+        sanitizeCsvCell(r.kode_mt || ''),
+        sanitizeCsvCell(r.jenis_pupuk || ''),
+        Number(r.kuota_kg || 0),
+        Number(r.terpakai_kg || 0),
+        Number(r.sisa_kuota_kg || 0),
+        r.belum_menebus ? 'YA' : 'TIDAK'
       ].join(','));
     });
     const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
+    a.href = url;
     a.download = `monitoring-sipupuk-${activeMT}.csv`;
     a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
 
-  // Import PDF e-RDKK
+  // Import PDF e-RDKK (XSS-safe preview)
   el('pdf-import-input').addEventListener('change', async (e) => {
     const file = e.target.files[0];
     if (!file || !window.pdfjsLib) return;
@@ -865,34 +1080,45 @@
     statusBox.classList.remove('hidden');
     el('pdf-preview-text').textContent = `Membaca "${file.name}"...`;
 
-    const buf = await file.arrayBuffer();
-    const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
-    parsedPdfRows = [];
-    for (let i = 1; i <= pdf.numPages; i++) {
-      const page = await pdf.getPage(i);
-      const tc = await page.getTextContent();
-      const text = tc.items.map((it) => it.str).join(' ');
-      const mKel = text.match(/Kelompok\s*Tani\s*[:|]\s*([0-9A-Za-z\s]+?)(?=Subsektor|Komoditas|Kios|$)/i);
-      const kelompok = mKel ? mKel[1].trim() : 'TIDAK TERDETEKSI';
-      const reNik = /(\d{16})\s+([A-Z.\s']{2,40}?)(?=\s+\d+[.,]\d{3}|\s+\d{16}|$)/g;
-      let m;
-      while ((m = reNik.exec(text)) !== null) {
-        parsedPdfRows.push({ nik: m[1], nama: m[2].trim(), kelompok_tani: kelompok });
+    try {
+      const buf = await file.arrayBuffer();
+      const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+      parsedPdfRows = [];
+      for (let i = 1; i <= pdf.numPages; i++) {
+        const page = await pdf.getPage(i);
+        const tc = await page.getTextContent();
+        const text = tc.items.map((it) => it.str).join(' ');
+        const mKel = text.match(/Kelompok\s*Tani\s*[:|]\s*([0-9A-Za-z\s]+?)(?=Subsektor|Komoditas|Kios|$)/i);
+        const kelompok = mKel ? mKel[1].trim() : 'TIDAK TERDETEKSI';
+        const reNik = /(\d{16})\s+([A-Z.\s']{2,40}?)(?=\s+\d+[.,]\d{3}|\s+\d{16}|$)/g;
+        let m;
+        while ((m = reNik.exec(text)) !== null) {
+          parsedPdfRows.push({ nik: m[1], nama: m[2].trim(), kelompok_tani: kelompok });
+        }
       }
+      el('pdf-preview-text').innerHTML = `<b>Ditemukan ${parsedPdfRows.length} baris petani:</b><br>` +
+        parsedPdfRows.slice(0, 8).map((r) => `${escapeHtml(r.nik)} — ${escapeHtml(r.nama)} (${escapeHtml(r.kelompok_tani)})`).join('<br>');
+      el('btnUploadPdfData').classList.toggle('hidden', parsedPdfRows.length === 0);
+    } catch (err) {
+      el('pdf-preview-text').textContent = 'Gagal membaca PDF: ' + (err?.message || 'File tidak valid');
+      el('btnUploadPdfData').classList.add('hidden');
     }
-    el('pdf-preview-text').innerHTML = `<b>Ditemukan ${parsedPdfRows.length} baris petani:</b><br>` +
-      parsedPdfRows.slice(0, 8).map((r) => `${r.nik} — ${r.nama} (${r.kelompok_tani})`).join('<br>');
-    el('btnUploadPdfData').classList.toggle('hidden', parsedPdfRows.length === 0);
   });
 
   el('btnUploadPdfData').addEventListener('click', async () => {
     if (!parsedPdfRows.length) return;
-    const payload = parsedPdfRows.map((r) => ({ ...r, kios_id: currentProfile.kios_id }));
-    const { error } = await sb.from('petani').upsert(payload, { onConflict: 'kios_id,nik' });
-    if (error) return showToast('Gagal upload: ' + error.message, 'error');
-    showToast(`${payload.length} data petani berhasil disimpan!`, 'success');
-    el('btnUploadPdfData').classList.add('hidden');
-    await muatSemuaData();
+    const btn = el('btnUploadPdfData');
+    setButtonLoading(btn, true, 'Menyimpan...');
+    try {
+      const payload = parsedPdfRows.map((r) => ({ ...r, kios_id: currentProfile.kios_id }));
+      const { error } = await sb.from('petani').upsert(payload, { onConflict: 'kios_id,nik' });
+      if (error) return showToast('Gagal upload: ' + error.message, 'error');
+      showToast(`${payload.length} data petani berhasil disimpan!`, 'success');
+      el('btnUploadPdfData').classList.add('hidden');
+      await muatSemuaData();
+    } finally {
+      setButtonLoading(btn, false);
+    }
   });
 
   // Online / Offline indicator
