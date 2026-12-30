@@ -1470,10 +1470,80 @@
     });
   }
 
+
+  // ==================== RESET STOK PUPUK KE 0 ====================
+  function initResetStokButton() {
+    const btn = el('btnResetStok');
+    if (!btn || btn.dataset.bound === '1') return;
+    btn.dataset.bound = '1';
+    btn.addEventListener('click', handleResetStokClick);
+  }
+
+  async function handleResetStokClick() {
+    if (!currentProfile || currentProfile.role !== 'admin') {
+      return showToast('Hanya admin yang dapat mereset stok pupuk.', 'error');
+    }
+
+    const kiosId = currentProfile.kios_id;
+    const msg =
+      'PERINGATAN: Seluruh Stok Gudang dan Stok Cadangan (UREA & NPK) pada kios ini akan diubah menjadi 0 kg. Riwayat transaksi penebusan dan data petani tidak akan terhapus. Lanjutkan?';
+
+    showConfirm('Konfirmasi Reset Stok Pupuk', msg, async () => {
+      const btn = el('btnResetStok');
+      setButtonLoading(btn, true, 'Mereset stok...');
+      try {
+        // 1. Coba RPC atomik bila tersedia di Supabase
+        const { error: rpcErr } = await sb.rpc('reset_stok_pupuk_kios', {
+          p_kios_id: kiosId
+        });
+
+        if (rpcErr) {
+          if (!/could not find the function|does not exist/i.test(rpcErr.message)) {
+            return showToast('Gagal reset stok pupuk: ' + rpcErr.message, 'error');
+          }
+
+          // 2. Fallback langsung update stok_pupuk -> 0
+          const { error: updErr } = await sb
+            .from('stok_pupuk')
+            .update({
+              stok_gudang_kg: 0,
+              stok_cadangan_kg: 0,
+              updated_at: new Date().toISOString()
+            })
+            .eq('kios_id', kiosId);
+
+          if (updErr) {
+            return showToast('Gagal mereset stok pupuk: ' + updErr.message, 'error');
+          }
+
+          // Catat ke mutasi_stok bila diizinkan RLS
+          const logRows = FERTILIZERS.map((jenis) => ({
+            kios_id: kiosId,
+            jenis_pupuk: jenis,
+            tipe: 'BUKA_KARUNG_KE_CADANGAN',
+            jumlah_kg: 0,
+            catatan: 'Reset stok pupuk ke 0 kg (manual oleh admin)',
+            created_by: currentUser?.id || null
+          }));
+          const { error: mutErr } = await sb.from('mutasi_stok').insert(logRows);
+          if (mutErr) {
+            showToast('Stok berhasil direset ke 0, namun gagal mencatat log mutasi: ' + mutErr.message, 'warning');
+          }
+        }
+
+        await muatSemuaData();
+        showToast('Seluruh stok pupuk berhasil direset menjadi 0 kg!', 'success');
+      } finally {
+        setButtonLoading(btn, false);
+      }
+    });
+  }
+
   const origRenderAll = renderAll;
   renderAll = function patchedRenderAll() {
     origRenderAll();
     ensureResetPetaniButton();
+    initResetStokButton();
   };
 
   // Online / Offline indicator
