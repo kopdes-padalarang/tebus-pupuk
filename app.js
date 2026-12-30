@@ -1386,7 +1386,7 @@
     }
   });
 
-  // ==================== RESET DATA PETANI (PERGANTIAN TAHUN) ====================
+  // ==================== RESET SEMUA DATA PETANI ====================
   function ensureResetPetaniButton() {
     if (el('btnResetPetani')) return;
     const uploadBtn = el('btnUploadPdfData');
@@ -1398,7 +1398,7 @@
     btn.dataset.role = 'admin-only';
     btn.className =
       'px-3.5 py-2 rounded-xl border border-red-300 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold transition';
-    btn.textContent = 'Reset Data Petani';
+    btn.textContent = 'Reset Semua Data Petani';
     uploadBtn.parentElement.appendChild(btn);
 
     if (currentProfile?.role !== 'admin') {
@@ -1414,89 +1414,62 @@
     }
 
     const kiosId = currentProfile.kios_id;
-    const mtIdsTahunIni = Object.values(mtMap).map((m) => m.id).filter(Boolean);
-
-    // Cek apakah ada riwayat transaksi penebusan agar admin tahu risikonya
-    let trxCount = 0;
-    const { count, error: cntErr } = await sb
-      .from('transaksi_penebusan')
-      .select('id', { count: 'exact', head: true })
-      .eq('kios_id', kiosId);
-    if (!cntErr && typeof count === 'number') trxCount = count;
-
     const msg =
-      trxCount > 0
-        ? `Reset data petani & kuota untuk kios ini (tahun aktif ${tahunAktif})? ` +
-          `Ditemukan ${trxCount} riwayat transaksi penebusan; jika database memblokir penghapusan petani bertransaksi, sistem akan menghapus kuota MT tahun ${tahunAktif} saja.`
-        : `Reset seluruh data petani & kuota untuk kios ini sebelum import e-RDKK tahun baru (${tahunAktif})? Tindakan ini tidak bisa dibatalkan.`;
+      'PERINGATAN: Ini akan menghapus SEMUA data petani, kuota MT, dan riwayat transaksi penebusan pada kios ini agar data petani benar-benar kosong sebelum import ulang. Tindakan ini tidak bisa dibatalkan. Lanjutkan?';
 
-    showConfirm('Konfirmasi Reset Data Petani', msg, async () => {
+    showConfirm('Konfirmasi Reset Semua Data Petani', msg, async () => {
       const btn = el('btnResetPetani');
       setButtonLoading(btn, true, 'Mereset...');
       try {
         // 1. Coba RPC atomik bila tersedia di Supabase
-        const { error: rpcErr } = await sb.rpc('reset_data_petani_kios', {
-          p_tahun: tahunAktif
+        const { error: rpcErr } = await sb.rpc('reset_semua_data_petani_kios', {
+          p_kios_id: kiosId
         });
 
-        let modeUsed = 'rpc';
         if (rpcErr) {
           if (!/could not find the function|does not exist/i.test(rpcErr.message)) {
-            return showToast('Gagal reset data petani: ' + rpcErr.message, 'error');
+            return showToast('Gagal reset semua data petani: ' + rpcErr.message, 'error');
           }
 
-          // 2. Fallback: hapus kuota_mt tahun aktif dulu
-          modeUsed = 'kuota_only';
-          if (mtIdsTahunIni.length > 0) {
-            const { error: delKuotaErr } = await sb
-              .from('kuota_mt')
-              .delete()
-              .eq('kios_id', kiosId)
-              .in('musim_tanam_id', mtIdsTahunIni);
-            if (delKuotaErr) {
-              return showToast('Gagal menghapus kuota MT: ' + delKuotaErr.message, 'error');
-            }
+          // 2. Fallback berurutan: transaksi_penebusan -> kuota_mt -> petani
+          const { error: delTxErr } = await sb
+            .from('transaksi_penebusan')
+            .delete()
+            .eq('kios_id', kiosId);
+          if (delTxErr) {
+            return showToast('Gagal menghapus transaksi penebusan: ' + delTxErr.message, 'error');
           }
 
-          // Coba hapus semua kuota_mt kios lalu petani (jika tidak terikat FK transaksi)
-          const { error: delAllKuotaErr } = await sb
+          const { error: delKuotaErr } = await sb
             .from('kuota_mt')
             .delete()
             .eq('kios_id', kiosId);
+          if (delKuotaErr) {
+            return showToast('Gagal menghapus kuota MT: ' + delKuotaErr.message, 'error');
+          }
 
-          if (!delAllKuotaErr) {
-            const { error: delPetaniErr } = await sb
-              .from('petani')
-              .delete()
-              .eq('kios_id', kiosId);
-
-            if (!delPetaniErr) {
-              modeUsed = 'full';
-            } else if (/foreign key|violates foreign key|restrict/i.test(delPetaniErr.message)) {
-              modeUsed = 'kuota_only_fk';
-            } else {
-              return showToast('Gagal menghapus petani: ' + delPetaniErr.message, 'error');
-            }
+          const { error: delPetaniErr } = await sb
+            .from('petani')
+            .delete()
+            .eq('kios_id', kiosId);
+          if (delPetaniErr) {
+            return showToast('Gagal menghapus data petani: ' + delPetaniErr.message, 'error');
           }
         }
 
         parsedPdfRows = [];
+        petaniCache = [];
+        monitoringRows = [];
+        transaksiRows = [];
         if (el('pdf-import-input')) el('pdf-import-input').value = '';
         if (el('btnUploadPdfData')) el('btnUploadPdfData').classList.add('hidden');
         if (el('pdf-preview-text')) {
           el('pdf-preview-text').textContent =
-            modeUsed === 'full'
-              ? 'Data petani & kuota telah direset. Silakan import PDF e-RDKK tahun baru.'
-              : `Kuota MT tahun ${tahunAktif} telah direset (data petani dipertahankan karena terkait riwayat transaksi).`;
+            'Semua data petani, kuota MT, dan riwayat transaksi telah direset. Silakan import PDF e-RDKK baru.';
         }
 
         await muatSemuaData();
-        showToast(
-          modeUsed === 'full'
-            ? 'Seluruh data petani & kuota berhasil direset!'
-            : `Kuota MT tahun ${tahunAktif} berhasil direset (petani dipertahankan karena ada riwayat transaksi).`,
-          'success'
-        );
+        showToast('Semua data petani berhasil direset!', 'success');
       } finally {
         setButtonLoading(btn, false);
       }
