@@ -619,6 +619,7 @@
     el('tx-petani-clear').classList.remove('hidden');
     dropdown.classList.add('hidden');
     updateTxPetaniInfo();
+    updateAutoCadanganPreview();
   };
 
   window.clearSelectedPetani = function () {
@@ -858,6 +859,110 @@
     if (isCad) el('tx-alokasi').value = 0;
   });
 
+  // ==================== AUTO CADANGAN (KUOTA < 50 KG / MELEBIHI KUOTA) ====================
+  function hitungRincianPenebusan(jumlah, sisaKuota, sumberManual, stokCadanganSaatIni) {
+    const qty = Number(jumlah || 0);
+    const sisa = Math.max(0, Number(sisaKuota || 0));
+    const cadAwal = Number(stokCadanganSaatIni || 0);
+
+    // Jika manual pilih cadangan, seluruhnya dari cadangan
+    if (sumberManual === 'cadangan') {
+      return {
+        dariGudangKg: 0,
+        dariCadanganKg: qty,
+        selisihLebihKuotaKg: Math.max(0, qty - sisa),
+        estimasiCadanganAkhir: cadAwal - qty,
+        autoTriggered: false
+      };
+    }
+
+    // Mode otomatis: jika sisa kuota < 50 kg dan jumlah melebihi sisa kuota,
+    // maka porsi kuota diambil dari gudang (atau sesuai sisa) dan selisihnya dari stok cadangan.
+    let dariCadanganKg = 0;
+    let autoTriggered = false;
+    if (qty > sisa && (sisa < 50 || sisa === 0)) {
+      dariCadanganKg = qty - sisa;
+      autoTriggered = true;
+    } else if (qty > sisa) {
+      dariCadanganKg = qty - sisa;
+      autoTriggered = true;
+    }
+
+    const dariGudangKg = Math.max(0, qty - dariCadanganKg);
+    return {
+      dariGudangKg,
+      dariCadanganKg,
+      selisihLebihKuotaKg: Math.max(0, qty - sisa),
+      estimasiCadanganAkhir: cadAwal - dariCadanganKg,
+      autoTriggered
+    };
+  }
+
+  function ensureAutoCadanganPreviewBox() {
+    if (el('tx-auto-cadangan-info')) return el('tx-auto-cadangan-info');
+    const jumlahInput = el('tx-jumlah');
+    if (!jumlahInput) return null;
+    const container = jumlahInput.closest('div')?.parentElement || el('form-transaksi');
+    if (!container) return null;
+
+    const box = document.createElement('div');
+    box.id = 'tx-auto-cadangan-info';
+    box.className = 'hidden mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 space-y-1';
+    container.appendChild(box);
+    return box;
+  }
+
+  function updateAutoCadanganPreview() {
+    const box = ensureAutoCadanganPreviewBox();
+    if (!box) return;
+
+    const petaniId = el('tx-petani-id')?.value;
+    const jenis = el('tx-jenis')?.value;
+    const qty = Number(el('tx-jumlah')?.value || 0);
+    const sumber = el('tx-sumber')?.value || 'gudang';
+
+    if (!petaniId || !jenis || !Number.isFinite(qty) || qty <= 0) {
+      box.classList.add('hidden');
+      box.innerHTML = '';
+      return;
+    }
+
+    const sum = buildPetaniSummary().find((x) => x.id === petaniId);
+    const sisaKuota = jenis === 'UREA' ? (sum?.u.sisa || 0) : (jenis === 'NPK' ? (sum?.n.sisa || 0) : (sum?.o.sisa || 0));
+    const s = stokRows.find((x) => x.jenis_pupuk === jenis) || { stok_cadangan_kg: 0 };
+    const cadAwal = Number(s.stok_cadangan_kg || 0);
+
+    const calc = hitungRincianPenebusan(qty, sisaKuota, sumber, cadAwal);
+    if (!calc.autoTriggered && sumber !== 'cadangan') {
+      box.classList.add('hidden');
+      box.innerHTML = '';
+      return;
+    }
+
+    const isMinus = calc.estimasiCadanganAkhir < 0;
+    box.className = `mt-3 rounded-xl border p-3 text-xs space-y-1 ${
+      isMinus
+        ? 'border-red-300 bg-red-50 text-red-900'
+        : 'border-amber-200 bg-amber-50 text-amber-900'
+    }`;
+
+    box.innerHTML = `
+      <div class="font-bold">${calc.autoTriggered ? 'Otomatis Menggunakan Stok Cadangan' : 'Penebusan dari Stok Cadangan'}</div>
+      <div>Sisa kuota <b>${escapeHtml(jenis)}</b>: <b>${fmtKg(sisaKuota)} kg</b> &bull; Jumlah tebus: <b>${fmtKg(qty)} kg</b></div>
+      <div>Porsi Gudang: <b>${fmtKg(calc.dariGudangKg)} kg</b> &bull; Porsi Cadangan: <b>${fmtKg(calc.dariCadanganKg)} kg</b></div>
+      <div>Saldo Cadangan setelah transaksi: <b class="${isMinus ? 'text-red-700' : ''}">${fmtKg(calc.estimasiCadanganAkhir)} kg</b>${isMinus ? ' (akan menjadi minus)' : ''}</div>
+    `;
+    box.classList.remove('hidden');
+  }
+
+  ['tx-jumlah', 'tx-jenis', 'tx-sumber'].forEach((id) => {
+    const node = el(id);
+    if (node) {
+      node.addEventListener('input', updateAutoCadanganPreview);
+      node.addEventListener('change', updateAutoCadanganPreview);
+    }
+  });
+
   // Submit Penebusan
   el('form-transaksi').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -879,9 +984,22 @@
     }
 
     const sum = buildPetaniSummary().find((x) => x.id === petaniId);
-    const sisaKuota = jenis === 'UREA' ? sum?.u.sisa : (jenis === 'NPK' ? sum?.n.sisa : sum?.o.sisa);
-    if (typeof sisaKuota === 'number' && jumlah > sisaKuota) {
-      return showToast(`Jumlah (${fmtKg(jumlah)} kg) melebihi sisa kuota ${jenis} (${fmtKg(sisaKuota)} kg)!`, 'error');
+    const sisaKuota = jenis === 'UREA' ? Number(sum?.u.sisa || 0) : (jenis === 'NPK' ? Number(sum?.n.sisa || 0) : Number(sum?.o.sisa || 0));
+    const stokJenis = stokRows.find((x) => x.jenis_pupuk === jenis) || { stok_cadangan_kg: 0 };
+    const cadAwal = Number(stokJenis.stok_cadangan_kg || 0);
+
+    const calc = hitungRincianPenebusan(jumlah, sisaKuota, sumber, cadAwal);
+    const catatanAsli = el('tx-catatan').value.trim();
+    const catatanAuto = calc.autoTriggered
+      ? `[Auto Cadangan: Gudang ${fmtKg(calc.dariGudangKg)} kg, Cadangan ${fmtKg(calc.dariCadanganKg)} kg]`
+      : '';
+    const catatanFinal = [catatanAsli, catatanAuto].filter(Boolean).join(' ');
+
+    if (calc.estimasiCadanganAkhir < 0) {
+      showToast(
+        `Stok cadangan ${jenis} tidak mencukupi. Saldo cadangan akan menjadi ${fmtKg(calc.estimasiCadanganAkhir)} kg (minus).`,
+        'warning'
+      );
     }
 
     const payload = {
@@ -890,10 +1008,10 @@
       musimTanamId: mtObj.id,
       jenisPupuk: jenis,
       jumlahTebusKg: jumlah,
-      dariGudangKg: sumber === 'gudang' ? jumlah : 0,
-      dariCadanganKg: sumber === 'cadangan' ? jumlah : 0,
-      alokasiKeCadanganKg: alokasi,
-      catatan: el('tx-catatan').value.trim()
+      dariGudangKg: calc.dariGudangKg,
+      dariCadanganKg: calc.dariCadanganKg,
+      alokasiKeCadanganKg: calc.autoTriggered ? 0 : alokasi,
+      catatan: catatanFinal
     };
 
     if (!navigator.onLine) {
@@ -920,6 +1038,7 @@
       el('tx-jumlah').value = '';
       el('tx-alokasi').value = 0;
       el('tx-catatan').value = '';
+      updateAutoCadanganPreview();
       showToast('Transaksi penebusan berhasil disimpan!', 'success');
       await muatSemuaData();
     } finally {
