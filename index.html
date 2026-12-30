@@ -3,30 +3,90 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SiPupuk - KDKMP Padalarang</title>
+  <title>SiPupuk - Pencatatan Stok Pupuk Bersubsidi & e-RDKK 2026</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script>
+    if (window.pdfjsLib) {
+      pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    }
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Inter', 'sans-serif'] }
+        }
+      }
+    }
+  </script>
+  <style>
+    body { font-family: 'Inter', sans-serif; }
+    .tab-active { background-color: #059669; color: #ffffff; }
+    .tab-inactive { background-color: transparent; color: #374151; }
+    .tab-inactive:hover { background-color: #ecfdf5; color: #065f46; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #f1f5f9; }
+    ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+  </style>
 </head>
-<body class="bg-slate-50 text-slate-800 min-h-screen">
-  <!-- Auth Gate -->
-  <div id="authScreen" class="min-h-screen flex items-center justify-center p-4">
-    <div class="w-full max-w-md bg-white rounded-2xl shadow-lg border border-slate-200 p-6">
-      <h1 class="text-2xl font-bold text-emerald-700">SiPupuk</h1>
-      <p class="text-sm text-slate-500 mt-1">Pencatatan Stok Pupuk Bersubsidi & Kuota e-RDKK</p>
-      <form id="loginForm" class="mt-6 space-y-4">
-        <div>
-          <label class="block text-sm font-medium mb-1">Email</label>
-          <input id="loginEmail" type="email" required placeholder="admin@kios.id"
-            class="w-full rounded-lg border border-slate-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+<body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col">
+
+  <!-- Toast Notification Container -->
+  <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full px-4 pointer-events-none"></div>
+
+  <!-- Confirmation Modal -->
+  <div id="confirm-modal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-xl max-w-md w-full p-6 border border-slate-100">
+      <div class="flex items-start gap-4">
+        <div class="w-10 h-10 rounded-full bg-amber-100 text-amber-600 flex items-center justify-center shrink-0">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
         </div>
         <div>
-          <label class="block text-sm font-medium mb-1">Password</label>
+          <h3 id="confirm-title" class="text-lg font-bold text-slate-800">Konfirmasi</h3>
+          <p id="confirm-message" class="text-sm text-slate-600 mt-1">Apakah Anda yakin ingin melanjutkan?</p>
+        </div>
+      </div>
+      <div class="mt-6 flex justify-end gap-3">
+        <button id="confirm-cancel" class="px-4 py-2 rounded-xl text-sm font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 transition">Batal</button>
+        <button id="confirm-ok" class="px-4 py-2 rounded-xl text-sm font-medium text-white bg-red-600 hover:bg-red-700 transition">Ya, Lanjutkan</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== AUTH SCREEN (LOGIN) ==================== -->
+  <div id="authScreen" class="min-h-screen flex items-center justify-center p-4 bg-gradient-to-br from-emerald-50 via-slate-50 to-slate-100">
+    <div class="w-full max-w-md bg-white rounded-3xl shadow-xl border border-slate-200/80 p-7 sm:p-8">
+      <div class="flex items-center gap-3 mb-6">
+        <div class="w-12 h-12 rounded-2xl bg-emerald-700 flex items-center justify-center shadow-md">
+          <svg class="w-7 h-7 text-emerald-50" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/>
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-2xl font-bold text-emerald-800 tracking-tight">SiPupuk</h1>
+          <p class="text-xs text-slate-500">KDKMP Padalarang &bull; e-RDKK 2026</p>
+        </div>
+      </div>
+
+      <p class="text-sm text-slate-600 mb-5">Masuk menggunakan akun <b>admin</b> atau <b>pengawas</b> untuk mengakses pencatatan stok & monitoring pupuk bersubsidi.</p>
+
+      <form id="loginForm" class="space-y-4">
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1.5">Email</label>
+          <input id="loginEmail" type="email" required placeholder="admin@kios.id"
+            class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1.5">Password</label>
           <div class="relative">
             <input id="loginPassword" type="password" required placeholder="••••••••"
-              class="w-full rounded-lg border border-slate-300 px-3 py-2 pr-10 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+              class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 pr-11 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500" />
             <button type="button" id="btnTogglePassword" aria-label="Lihat password" title="Lihat/Sembunyikan password"
-              class="absolute inset-y-0 right-0 flex items-center px-3 text-slate-400 hover:text-emerald-600 focus:outline-none">
+              class="absolute inset-y-0 right-0 flex items-center px-3.5 text-slate-400 hover:text-emerald-600 focus:outline-none">
               <svg id="iconEyeOpen" xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
                 <path stroke-linecap="round" stroke-linejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
@@ -38,270 +98,520 @@
           </div>
         </div>
         <button type="submit" id="btnLogin"
-          class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-2.5 rounded-lg transition">
-          Masuk
+          class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-2.5 rounded-xl shadow-sm transition text-sm">
+          Masuk ke Aplikasi
         </button>
-        <p id="loginError" class="text-sm text-red-600 hidden"></p>
+        <p id="loginError" class="text-xs text-red-600 bg-red-50 border border-red-200 rounded-xl p-2.5 hidden"></p>
       </form>
-      <p class="text-xs text-slate-400 mt-4">
-        Gunakan akun <b>admin</b> atau <b>pengawas</b> yang telah dibuat di Supabase Auth.
+      <p class="text-[11px] text-slate-400 mt-5 text-center">
+        Terhubung ke Supabase Auth &bull; Realtime Multi-Device Sync
       </p>
     </div>
   </div>
 
-  <!-- Main App -->
-  <div id="appScreen" class="hidden">
-    <header class="bg-emerald-700 text-white shadow">
-      <div class="max-w-7xl mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 class="text-xl font-bold">SiPupuk — KDKMP Padalarang</h1>
-          <p class="text-xs text-emerald-100" id="headerSubtitle">Realtime Supabase</p>
-        </div>
+  <!-- ==================== MAIN APP ==================== -->
+  <div id="appScreen" class="hidden min-h-screen flex flex-col">
+
+    <!-- Header -->
+    <header class="bg-emerald-800 text-white shadow-md sticky top-0 z-30">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
         <div class="flex items-center gap-3">
-          <span id="roleBadge" class="text-xs font-semibold bg-white/20 px-3 py-1 rounded-full"></span>
-          <span id="onlineBadge" class="text-xs bg-emerald-500 px-2.5 py-1 rounded-full">Online</span>
-          <button id="btnLogout" class="text-xs bg-white text-emerald-700 font-semibold px-3 py-1.5 rounded-lg hover:bg-emerald-50">
+          <div class="w-10 h-10 rounded-xl bg-emerald-600 flex items-center justify-center shadow-inner border border-emerald-500">
+            <svg class="w-6 h-6 text-emerald-50" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/>
+            </svg>
+          </div>
+          <div>
+            <h1 class="text-xl font-bold tracking-tight leading-tight">SiPupuk e-RDKK 2026</h1>
+            <p class="text-xs text-emerald-200" id="headerSubtitle">Kios RT0000096465 - KDKMP PADALARANG</p>
+          </div>
+        </div>
+
+        <!-- Quick Controls -->
+        <div class="flex flex-wrap items-center gap-2 sm:gap-2.5">
+          <div class="flex items-center bg-emerald-900/60 border border-emerald-700 rounded-xl px-3 py-1.5 text-xs sm:text-sm">
+            <span class="text-emerald-300 mr-2 font-medium">Musim:</span>
+            <select id="header-mt-select" class="bg-transparent font-bold text-white focus:outline-none cursor-pointer">
+              <option value="MT1" class="text-slate-800">MT 1</option>
+              <option value="MT2" class="text-slate-800">MT 2</option>
+              <option value="MT3" class="text-slate-800">MT 3</option>
+            </select>
+          </div>
+          <span id="roleBadge" class="text-xs font-semibold bg-white/15 border border-white/20 px-3 py-1.5 rounded-xl"></span>
+          <span id="onlineBadge" class="text-xs font-semibold bg-emerald-500 px-2.5 py-1.5 rounded-xl">Online</span>
+          <span id="queueBadge" class="hidden text-xs font-semibold bg-amber-500 px-2.5 py-1.5 rounded-xl">0 antrean</span>
+          <button id="btnLogout" class="text-xs bg-white text-emerald-800 font-semibold px-3 py-1.5 rounded-xl hover:bg-emerald-50 transition shadow-sm">
             Keluar
+          </button>
+        </div>
+      </div>
+
+      <!-- Navigation Tabs -->
+      <div class="bg-white border-b border-slate-200 text-slate-700">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 flex overflow-x-auto gap-1 py-2 no-scrollbar">
+          <button data-tab="dashboard" class="nav-tab tab-active px-4 py-2 rounded-xl text-sm font-semibold whitespace-nowrap transition flex items-center gap-2">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"/></svg>
+            Dashboard & Monitoring
+            <span id="nav-alert-badge" class="hidden ml-1 px-1.5 py-0.5 text-[10px] font-bold bg-amber-500 text-white rounded-full">0</span>
+          </button>
+          <button data-tab="transaksi" data-role="admin-only" class="nav-tab tab-inactive px-4 py-2 rounded-xl text-sm font-semibold whitespace-nowrap transition flex items-center gap-2">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/></svg>
+            Penebusan & Cadangan
+          </button>
+          <button data-tab="petani" data-role="admin-only" class="nav-tab tab-inactive px-4 py-2 rounded-xl text-sm font-semibold whitespace-nowrap transition flex items-center gap-2">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+            Data Petani & Import PDF
+          </button>
+          <button data-tab="stok" data-role="admin-only" class="nav-tab tab-inactive px-4 py-2 rounded-xl text-sm font-semibold whitespace-nowrap transition flex items-center gap-2">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6"/></svg>
+            Stok Gudang (Masuk)
+          </button>
+          <button data-tab="pengaturan" data-role="admin-only" class="nav-tab tab-inactive px-4 py-2 rounded-xl text-sm font-semibold whitespace-nowrap transition flex items-center gap-2">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+            Jadwal Musim Tanam
           </button>
         </div>
       </div>
     </header>
 
-    <main class="max-w-7xl mx-auto px-4 py-6 space-y-6">
-      <!-- Ringkasan Stok -->
-      <section class="grid grid-cols-1 md:grid-cols-3 gap-4" id="stokCards"></section>
+    <!-- Main Content -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6">
 
-      <!-- Tabs -->
-      <div class="flex flex-wrap gap-2 border-b border-slate-200 pb-2">
-        <button data-tab="monitoring" class="tab-btn px-4 py-2 rounded-lg text-sm font-semibold bg-emerald-600 text-white">
-          Monitoring & Pengawas
-        </button>
-        <button data-tab="penebusan" data-role="admin-only" class="tab-btn px-4 py-2 rounded-lg text-sm font-semibold bg-white border border-slate-200">
-          Penebusan & Cadangan
-        </button>
-        <button data-tab="stok" data-role="admin-only" class="tab-btn px-4 py-2 rounded-lg text-sm font-semibold bg-white border border-slate-200">
-          Stok Gudang
-        </button>
-        <button data-tab="petani" data-role="admin-only" class="tab-btn px-4 py-2 rounded-lg text-sm font-semibold bg-white border border-slate-200">
-          Import e-RDKK (PDF)
-        </button>
-      </div>
+      <!-- ==================== TAB 1: DASHBOARD & MONITORING ==================== -->
+      <section id="tab-dashboard" class="tab-content space-y-6">
 
-      <!-- TAB 1: MONITORING & PENGAWAS -->
-      <section id="tab-monitoring" class="tab-panel space-y-4">
-        <div class="bg-white rounded-xl border border-slate-200 p-4 grid grid-cols-1 md:grid-cols-6 gap-3 items-end">
-          <div>
-            <label class="block text-xs font-medium text-slate-500 mb-1">Tahun</label>
-            <input id="filterTahun" type="number" value="2026" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+        <!-- Season Status Banner -->
+        <div id="season-banner" class="rounded-2xl p-4 sm:p-5 border flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm"></div>
+
+        <!-- Summary Cards per Jenis Pupuk -->
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4" id="fertilizer-summary-grid"></div>
+
+        <!-- Overall Progress -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm">
+            <div class="text-xs font-semibold text-slate-500 uppercase tracking-wide">Total Petani Terdaftar</div>
+            <div id="stat-total-petani" class="text-2xl font-bold text-slate-800 mt-1">0 Petani</div>
+            <div id="stat-total-luas" class="text-xs text-emerald-600 font-medium mt-1">Total Luas: 0 Ha</div>
           </div>
-          <div>
-            <label class="block text-xs font-medium text-slate-500 mb-1">Musim Tanam</label>
-            <select id="filterMt" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">
-              <option value="MT1">MT 1</option>
-              <option value="MT2">MT 2</option>
-              <option value="MT3">MT 3</option>
-            </select>
+          <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm">
+            <div class="text-xs font-semibold text-slate-500 uppercase tracking-wide">Total Keluar (<span class="active-mt-label">MT 1</span>)</div>
+            <div id="stat-keluar-total-kg" class="text-2xl font-bold text-slate-800 mt-1">0 kg</div>
+            <div id="stat-keluar-total-karung" class="text-xs text-slate-500 mt-1">Setara 0 karung (50 kg)</div>
           </div>
-          <div>
-            <label class="block text-xs font-medium text-slate-500 mb-1">Kelompok Tani</label>
-            <select id="filterKelompok" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">
-              <option value="ALL">Semua Kelompok</option>
-            </select>
+          <div class="bg-white rounded-2xl p-5 border border-amber-200 shadow-sm ring-1 ring-amber-100">
+            <div class="text-xs font-semibold text-amber-800 uppercase tracking-wide">Total Stok Cadangan</div>
+            <div id="stat-cadangan-total-kg" class="text-2xl font-bold text-amber-600 mt-1">0 kg</div>
+            <div class="text-xs text-slate-500 mt-1">Siap eceran (&lt; 50 kg / pecahan)</div>
           </div>
-          <div>
-            <label class="block text-xs font-medium text-slate-500 mb-1">Jenis Pupuk</label>
-            <select id="filterPupuk" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">
-              <option value="ALL">Semua Pupuk</option>
-              <option value="UREA">UREA</option>
-              <option value="NPK">NPK</option>
-              <option value="ORGANIK">ORGANIK</option>
-            </select>
-          </div>
-          <div>
-            <label class="block text-xs font-medium text-slate-500 mb-1">Urutkan</label>
-            <select id="sortMonitoring" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">
-              <option value="kelompok_tani:asc">Kelompok Tani (A-Z)</option>
-              <option value="nama:asc">Nama Petani (A-Z)</option>
-              <option value="sisa_kuota_kg:desc">Sisa Kuota Terbesar</option>
-              <option value="belum_menebus:desc">Belum Menebus Dulu</option>
-            </select>
-          </div>
-          <div class="flex items-center gap-2">
-            <label class="flex items-center gap-2 text-sm cursor-pointer">
-              <input id="filterBelumMenebus" type="checkbox" class="rounded border-slate-300 text-emerald-600" />
-              Belum Menebus
-            </label>
-            <button id="btnExportCsv" class="ml-auto bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold px-3 py-2 rounded-lg">
-              CSV
-            </button>
+          <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm">
+            <div class="text-xs font-semibold text-slate-500 uppercase tracking-wide">Petani Lunas (<span class="active-mt-label">MT 1</span>)</div>
+            <div id="stat-petani-lunas" class="text-2xl font-bold text-slate-800 mt-1">0 / 0</div>
+            <div class="w-full bg-slate-100 rounded-full h-2 mt-2">
+              <div id="stat-petani-bar" class="bg-emerald-500 h-2 rounded-full transition-all duration-500" style="width: 0%"></div>
+            </div>
           </div>
         </div>
 
-        <div id="warningBanner" class="hidden bg-amber-50 border border-amber-300 text-amber-900 rounded-xl p-4 text-sm"></div>
-
-        <!-- Rekap Kelompok Tani -->
-        <div class="bg-white rounded-xl border border-slate-200 overflow-hidden">
-          <div class="px-4 py-3 border-b border-slate-200 bg-slate-50 font-semibold text-sm">
-            Rekap per Kelompok Tani
+        <!-- Rekap per Kelompok Tani -->
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <div class="p-4 sm:p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-slate-50/60">
+            <div>
+              <h2 class="text-base font-bold text-slate-800">Rekap Serapan per Kelompok Tani (<span class="active-mt-label">MT 1</span>)</h2>
+              <p class="text-xs text-slate-500">Mempermudah pendataan dan analisis pengawas per poktan.</p>
+            </div>
+            <button id="btnExportCsv" class="px-3.5 py-2 bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold rounded-xl transition shadow-sm self-start sm:self-auto">
+              Export CSV Monitoring
+            </button>
           </div>
           <div class="overflow-x-auto">
             <table class="w-full text-sm text-left">
-              <thead class="bg-slate-50 text-slate-600 text-xs uppercase">
+              <thead class="text-xs text-slate-500 uppercase bg-slate-50 border-b border-slate-100">
                 <tr>
-                  <th class="px-4 py-2">Kelompok Tani</th>
-                  <th class="px-4 py-2 text-right">Petani</th>
-                  <th class="px-4 py-2 text-right">Total Kuota (kg)</th>
-                  <th class="px-4 py-2 text-right">Terpakai (kg)</th>
-                  <th class="px-4 py-2 text-right">Sisa (kg)</th>
-                  <th class="px-4 py-2 text-right">Baris Belum Tebus</th>
+                  <th class="px-5 py-3">Kelompok Tani</th>
+                  <th class="px-4 py-3 text-right">Petani</th>
+                  <th class="px-4 py-3 text-right">Total Kuota (kg)</th>
+                  <th class="px-4 py-3 text-right">Terpakai (kg)</th>
+                  <th class="px-4 py-3 text-right">Sisa (kg)</th>
+                  <th class="px-4 py-3 text-right">Belum Lunas</th>
                 </tr>
               </thead>
-              <tbody id="rekapKelompokBody" class="divide-y divide-slate-100"></tbody>
+              <tbody id="rekap-kelompok-body" class="divide-y divide-slate-100"></tbody>
             </table>
           </div>
         </div>
 
-        <!-- Detail Kuota Petani -->
-        <div class="bg-white rounded-xl border border-slate-200 overflow-hidden">
-          <div class="px-4 py-3 border-b border-slate-200 bg-slate-50 font-semibold text-sm flex justify-between">
-            <span>Detail Kuota Petani</span>
-            <span id="monitoringCount" class="text-xs text-slate-500">0 baris</span>
+        <!-- Panel Peringatan & Monitoring Detail Petani -->
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <div class="p-5 border-b border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-slate-50/50">
+            <div>
+              <h2 class="text-base font-bold text-slate-800 flex items-center gap-2">
+                <span class="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse" id="warning-dot"></span>
+                Monitoring Kuota Petani (<span class="active-mt-label">MT 1</span>)
+              </h2>
+              <p class="text-xs text-slate-500 mt-0.5">Filter berdasarkan kelompok tani, status tebusan, atau urutkan sesuai kebutuhan pengawas.</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <select id="dash-filter-kelompok" class="rounded-xl border border-slate-300 px-3 py-1.5 text-xs bg-white focus:ring-2 focus:ring-emerald-500 outline-none">
+                <option value="ALL">Semua Kelompok</option>
+              </select>
+              <select id="dash-filter-status" class="rounded-xl border border-slate-300 px-3 py-1.5 text-xs bg-white focus:ring-2 focus:ring-emerald-500 outline-none">
+                <option value="BELUM_LUNAS">Belum Lunas (Default)</option>
+                <option value="BELUM">Belum Menebus</option>
+                <option value="SEBAGIAN">Sebagian</option>
+                <option value="LUNAS">Lunas</option>
+                <option value="ALL">Semua Status</option>
+              </select>
+              <select id="dash-sort" class="rounded-xl border border-slate-300 px-3 py-1.5 text-xs bg-white focus:ring-2 focus:ring-emerald-500 outline-none">
+                <option value="kelompok:asc">Urut: Kelompok (A-Z)</option>
+                <option value="nama:asc">Urut: Nama (A-Z)</option>
+                <option value="sisa:desc">Urut: Sisa Terbesar</option>
+              </select>
+              <input type="text" id="warning-search" placeholder="Cari nama / NIK..." class="rounded-xl border border-slate-300 px-3 py-1.5 text-xs focus:ring-2 focus:ring-emerald-500 outline-none bg-white" />
+              <button data-role="admin-only" onclick="window.switchTab('transaksi')" class="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-xl transition shadow-sm whitespace-nowrap">
+                + Catat Penebusan
+              </button>
+            </div>
           </div>
-          <div class="overflow-x-auto">
+          <div class="overflow-x-auto max-h-[28rem] overflow-y-auto">
             <table class="w-full text-sm text-left">
-              <thead class="bg-slate-50 text-slate-600 text-xs uppercase">
+              <thead class="text-xs text-slate-500 uppercase bg-slate-50 border-b border-slate-100 sticky top-0 z-10">
                 <tr>
-                  <th class="px-4 py-2">Kelompok Tani</th>
-                  <th class="px-4 py-2">NIK</th>
-                  <th class="px-4 py-2">Nama</th>
-                  <th class="px-4 py-2">Pupuk</th>
-                  <th class="px-4 py-2 text-right">Kuota</th>
-                  <th class="px-4 py-2 text-right">Terpakai</th>
-                  <th class="px-4 py-2 text-right">Sisa</th>
-                  <th class="px-4 py-2 text-center">Status</th>
+                  <th class="px-4 py-3">Kelompok Tani</th>
+                  <th class="px-4 py-3">Petani & NIK</th>
+                  <th class="px-3 py-3 text-right">Sisa Urea</th>
+                  <th class="px-3 py-3 text-right">Sisa NPK</th>
+                  <th class="px-3 py-3 text-right">Sisa Organik</th>
+                  <th class="px-3 py-3 text-center">Status</th>
+                  <th data-role="admin-only" class="px-4 py-3 text-right">Aksi Cepat</th>
                 </tr>
               </thead>
-              <tbody id="monitoringBody" class="divide-y divide-slate-100"></tbody>
+              <tbody id="warning-table-body" class="divide-y divide-slate-100"></tbody>
             </table>
           </div>
         </div>
       </section>
 
-      <!-- TAB 2: PENEBUSAN (ADMIN) -->
-      <section id="tab-penebusan" data-role="admin-only" class="tab-panel hidden space-y-4">
-        <div class="bg-white rounded-xl border border-slate-200 p-5 max-w-2xl">
-          <h2 class="text-lg font-bold mb-4">Form Penebusan Pupuk & Alokasi Cadangan</h2>
-          <form id="penebusanForm" class="space-y-4">
-            <div class="relative">
-              <label class="block text-sm font-medium mb-1">Cari Petani (Nama atau NIK)</label>
-              <input id="searchPetaniInput" type="text" autocomplete="off" placeholder="Ketik nama atau NIK..."
-                class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
-              <div id="searchPetaniList" class="hidden absolute z-20 left-0 right-0 bg-white border border-slate-200 rounded-lg shadow-lg max-h-60 overflow-y-auto mt-1"></div>
-              <input type="hidden" id="selectedPetaniId" />
-              <p id="selectedPetaniInfo" class="text-xs text-emerald-700 mt-1"></p>
-            </div>
-            <div class="grid grid-cols-2 gap-3">
-              <div>
-                <label class="block text-sm font-medium mb-1">Musim Tanam</label>
-                <select id="trxMt" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">
-                  <option value="MT1">MT 1</option>
-                  <option value="MT2">MT 2</option>
-                  <option value="MT3">MT 3</option>
-                </select>
+      <!-- ==================== TAB 2: PENEBUSAN & CADANGAN (ADMIN) ==================== -->
+      <section id="tab-transaksi" data-role="admin-only" class="tab-content hidden space-y-6">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <!-- Form Penebusan -->
+          <div class="lg:col-span-5 bg-white rounded-2xl p-6 border border-slate-200 shadow-sm h-fit">
+            <h2 class="text-lg font-bold text-slate-800 mb-1">Catat Penebusan Pupuk</h2>
+            <p class="text-xs text-slate-500 mb-5">Musim aktif: <strong class="text-emerald-700 active-mt-label">MT 1</strong>. Ketik Nama atau NIK petani di bawah.</p>
+
+            <form id="form-transaksi" class="space-y-4">
+              <div class="relative">
+                <label class="block text-xs font-semibold text-slate-700 mb-1.5">Cari Petani (Nama atau NIK)</label>
+                <div class="relative">
+                  <input type="text" id="tx-petani-search" autocomplete="off"
+                    placeholder="Ketik nama atau NIK (16 digit)..."
+                    class="w-full rounded-xl border border-slate-300 pl-9 pr-9 py-2.5 text-sm focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none bg-white" />
+                  <svg class="w-4 h-4 text-slate-400 absolute left-3 top-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+                  <button type="button" id="tx-petani-clear" onclick="window.clearSelectedPetani()" class="hidden absolute right-3 top-2.5 text-slate-400 hover:text-slate-600 text-sm font-bold px-1">&times;</button>
+                </div>
+                <input type="hidden" id="tx-petani-id" />
+                <div id="tx-petani-dropdown" class="hidden absolute left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-xl z-40 max-h-64 overflow-y-auto divide-y divide-slate-100"></div>
               </div>
+
+              <!-- Info Petani Terpilih -->
+              <div id="tx-petani-info" class="hidden rounded-xl bg-emerald-50 border border-emerald-200 p-4 text-xs space-y-2">
+                <div class="flex items-start justify-between gap-2">
+                  <div>
+                    <div id="info-nama" class="font-bold text-emerald-950 text-sm">-</div>
+                    <div id="info-nik" class="text-emerald-700 font-mono text-[11px]">NIK: -</div>
+                  </div>
+                  <span id="info-kelompok" class="px-2 py-0.5 rounded-full bg-emerald-200/70 text-emerald-900 font-semibold text-[11px]">-</span>
+                </div>
+                <div class="grid grid-cols-3 gap-2 pt-2 border-t border-emerald-200">
+                  <div class="bg-white rounded-lg p-2 border border-emerald-100 text-center">
+                    <div class="text-[10px] font-semibold text-slate-500">SISA UREA</div>
+                    <div id="info-sisa-urea" class="text-sm font-bold text-blue-700">0 kg</div>
+                  </div>
+                  <div class="bg-white rounded-lg p-2 border border-emerald-100 text-center">
+                    <div class="text-[10px] font-semibold text-slate-500">SISA NPK</div>
+                    <div id="info-sisa-npk" class="text-sm font-bold text-emerald-700">0 kg</div>
+                  </div>
+                  <div class="bg-white rounded-lg p-2 border border-emerald-100 text-center">
+                    <div class="text-[10px] font-semibold text-slate-500">SISA ORGANIK</div>
+                    <div id="info-sisa-organik" class="text-sm font-bold text-amber-700">0 kg</div>
+                  </div>
+                </div>
+              </div>
+
               <div>
-                <label class="block text-sm font-medium mb-1">Jenis Pupuk</label>
-                <select id="trxPupuk" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">
+                <label class="block text-xs font-semibold text-slate-700 mb-1.5">Jenis Pupuk</label>
+                <select id="tx-jenis" required class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-semibold focus:ring-2 focus:ring-emerald-500 outline-none bg-white">
                   <option value="UREA">UREA</option>
                   <option value="NPK">NPK</option>
                   <option value="ORGANIK">ORGANIK</option>
                 </select>
               </div>
+
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1.5">Jumlah Penebusan (kg)</label>
+                <input type="number" id="tx-jumlah" min="0.5" step="0.5" required placeholder="Contoh: 25, 50, 55" class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-emerald-500 outline-none" />
+                <div class="flex flex-wrap gap-1.5 mt-2">
+                  <button type="button" onclick="window.setTxAmount(25)" class="px-2.5 py-1 text-xs rounded-lg bg-slate-100 hover:bg-emerald-100 text-slate-700 font-medium transition">25 kg</button>
+                  <button type="button" onclick="window.setTxAmount(50)" class="px-2.5 py-1 text-xs rounded-lg bg-slate-100 hover:bg-emerald-100 text-slate-700 font-medium transition">50 kg (1 karung)</button>
+                  <button type="button" onclick="window.setTxSisa()" class="px-2.5 py-1 text-xs rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-semibold transition">Tebus Sisa Kuota</button>
+                </div>
+              </div>
+
+              <div class="rounded-xl border border-amber-200 bg-amber-50/70 p-4 space-y-3">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs font-bold text-amber-900">Pengaturan Stok & Cadangan</span>
+                  <span class="text-[11px] font-semibold text-amber-800 bg-amber-100 px-2 py-0.5 rounded-full">Cadangan <span id="tx-cadangan-jenis">UREA</span>: <strong id="tx-cadangan-badge">0 kg</strong></span>
+                </div>
+                <div>
+                  <label class="block text-xs font-medium text-amber-900 mb-1">Sumber Pupuk</label>
+                  <select id="tx-sumber" class="w-full rounded-xl border border-amber-300 px-3 py-2 text-xs font-medium bg-white focus:ring-2 focus:ring-amber-500 outline-none">
+                    <option value="gudang">Ambil dari Stok Gudang (Karung Utuh)</option>
+                    <option value="cadangan">Ambil dari Stok Cadangan / Eceran (&lt; 50 kg)</option>
+                  </select>
+                </div>
+                <div id="tx-alokasi-wrapper">
+                  <label class="block text-xs font-medium text-amber-900 mb-1">Alokasikan Sisa ke Stok Cadangan (opsional, kg)</label>
+                  <div class="flex gap-2">
+                    <input type="number" id="tx-alokasi" min="0" step="0.5" value="0" class="flex-1 rounded-xl border border-amber-300 px-3 py-2 text-xs bg-white focus:ring-2 focus:ring-amber-500 outline-none" />
+                    <button type="button" onclick="window.autoCalcCadangan()" class="px-3 py-2 rounded-xl bg-amber-200/80 hover:bg-amber-300 text-amber-900 text-xs font-semibold transition whitespace-nowrap">Hitung Sisa 50kg</button>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1.5">Catatan (opsional)</label>
+                <input type="text" id="tx-catatan" placeholder="Contoh: Buka 2 karung, sisa masuk cadangan" class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-emerald-500 outline-none" />
+              </div>
+
+              <button type="submit" class="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl shadow-sm transition text-sm">
+                Simpan Transaksi Penebusan
+              </button>
+            </form>
+          </div>
+
+          <!-- Riwayat Transaksi & Pindah Manual -->
+          <div class="lg:col-span-7 space-y-4">
+            <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <h3 class="text-sm font-bold text-slate-800">Pindahkan Manual Gudang &rarr; Cadangan</h3>
+                <p class="text-xs text-slate-500">Buka 1 karung (50 kg) dari gudang untuk dijadikan stok cadangan eceran.</p>
+              </div>
+              <div class="flex items-center gap-2">
+                <select id="manual-transfer-jenis" class="rounded-xl border border-slate-300 px-2.5 py-2 text-xs font-semibold bg-slate-50">
+                  <option value="UREA">UREA</option>
+                  <option value="NPK">NPK</option>
+                  <option value="ORGANIK">ORGANIK</option>
+                </select>
+                <button onclick="window.openKarungToCadangan()" class="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white text-xs font-semibold rounded-xl shadow-sm whitespace-nowrap transition">
+                  Buka 1 Karung (50 kg)
+                </button>
+              </div>
             </div>
-            <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
-              <div>
-                <label class="block text-xs font-medium mb-1">Jumlah Tebus (kg)</label>
-                <input id="trxJumlah" type="number" step="0.01" min="0.01" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+
+            <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+              <div class="p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <h2 class="text-base font-bold text-slate-800">Riwayat Transaksi Penebusan</h2>
+                <div class="flex gap-2">
+                  <select id="filter-tx-jenis" class="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-medium bg-slate-50 focus:outline-none">
+                    <option value="ALL">Semua Pupuk</option>
+                    <option value="UREA">UREA</option>
+                    <option value="NPK">NPK</option>
+                    <option value="ORGANIK">ORGANIK</option>
+                  </select>
+                </div>
               </div>
-              <div>
-                <label class="block text-xs font-medium mb-1">Dari Gudang (kg)</label>
-                <input id="trxGudang" type="number" step="0.01" min="0" value="0" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
-              </div>
-              <div>
-                <label class="block text-xs font-medium mb-1">Dari Cadangan (kg)</label>
-                <input id="trxCadangan" type="number" step="0.01" min="0" value="0" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
-              </div>
-              <div>
-                <label class="block text-xs font-medium mb-1">Sisa ke Cadangan (kg)</label>
-                <input id="trxAlokasi" type="number" step="0.01" min="0" value="0" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+              <div class="overflow-x-auto max-h-[30rem] overflow-y-auto">
+                <table class="w-full text-sm text-left">
+                  <thead class="text-xs text-slate-500 uppercase bg-slate-50 border-b border-slate-100 sticky top-0">
+                    <tr>
+                      <th class="px-4 py-3">Tanggal</th>
+                      <th class="px-4 py-3">Petani</th>
+                      <th class="px-4 py-3">Pupuk</th>
+                      <th class="px-4 py-3 text-right">Tebus</th>
+                      <th class="px-4 py-3">Sumber / Cadangan</th>
+                    </tr>
+                  </thead>
+                  <tbody id="tx-history-body" class="divide-y divide-slate-100"></tbody>
+                </table>
               </div>
             </div>
-            <div>
-              <label class="block text-sm font-medium mb-1">Catatan (opsional)</label>
-              <input id="trxCatatan" type="text" placeholder="Contoh: buka 1 karung 50kg, sisa ke cadangan"
-                class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
-            </div>
-            <button type="submit" class="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold px-5 py-2.5 rounded-lg text-sm">
-              Simpan Penebusan
-            </button>
-            <p id="trxStatus" class="text-sm"></p>
-          </form>
+          </div>
         </div>
       </section>
 
-      <!-- TAB 3: STOK GUDANG (ADMIN) -->
-      <section id="tab-stok" data-role="admin-only" class="tab-panel hidden">
-        <div class="bg-white rounded-xl border border-slate-200 p-5 max-w-lg">
-          <h2 class="text-lg font-bold mb-4">Tambah Stok Gudang / Buka Karung ke Cadangan</h2>
-          <form id="stokForm" class="space-y-4">
-            <div>
-              <label class="block text-sm font-medium mb-1">Jenis Pupuk</label>
-              <select id="stokPupuk" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">
-                <option value="UREA">UREA</option>
-                <option value="NPK">NPK</option>
-                <option value="ORGANIK">ORGANIK</option>
-              </select>
-            </div>
-            <div>
-              <label class="block text-sm font-medium mb-1">Aksi</label>
-              <select id="stokTipe" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">
-                <option value="MASUK_GUDANG">Stok Masuk Gudang (+kg)</option>
-                <option value="BUKA_KARUNG_KE_CADANGAN">Buka Karung Gudang -> Cadangan</option>
-              </select>
-            </div>
-            <div>
-              <label class="block text-sm font-medium mb-1">Jumlah (kg) — 1 karung = 50 kg</label>
-              <input id="stokJumlah" type="number" step="0.01" min="1" value="50" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
-            </div>
-            <div>
-              <label class="block text-sm font-medium mb-1">Catatan</label>
-              <input id="stokCatatan" type="text" placeholder="Contoh: Pengiriman DO #123" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
-            </div>
-            <button type="submit" class="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold px-5 py-2.5 rounded-lg text-sm">
-              Simpan Perubahan Stok
-            </button>
-            <p id="stokStatus" class="text-sm"></p>
-          </form>
+      <!-- ==================== TAB 3: DATA PETANI & IMPORT PDF (ADMIN) ==================== -->
+      <section id="tab-petani" data-role="admin-only" class="tab-content hidden space-y-6">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <h2 class="text-lg font-bold text-slate-800">Data Petani e-RDKK 2026 & Import PDF</h2>
+            <p class="text-xs text-slate-500">Ekstrak otomatis <b>Kelompok Tani</b>, <b>NIK</b>, dan <b>Nama</b> dari PDF e-RDKK ke Supabase.</p>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <label class="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-xl shadow-sm transition flex items-center gap-2 cursor-pointer">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>
+              Import PDF (e-RDKK)
+              <input type="file" id="pdf-import-input" accept="application/pdf" class="hidden" />
+            </label>
+          </div>
         </div>
-      </section>
 
-      <!-- TAB 4: IMPORT PDF e-RDKK (ADMIN) -->
-      <section id="tab-petani" data-role="admin-only" class="tab-panel hidden">
-        <div class="bg-white rounded-xl border border-slate-200 p-5 max-w-2xl space-y-4">
-          <h2 class="text-lg font-bold">Import Data Petani dari PDF e-RDKK</h2>
-          <p class="text-sm text-slate-600">
-            Pilih file PDF e-RDKK untuk mengekstrak otomatis <b>Kelompok Tani</b>, <b>NIK</b>, dan <b>Nama</b>.
-          </p>
-          <input id="pdfFileInput" type="file" accept="application/pdf"
-            class="block w-full text-sm text-slate-600 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:bg-emerald-50 file:text-emerald-700 file:font-semibold" />
-          <div id="pdfPreview" class="text-xs text-slate-600 bg-slate-50 rounded-lg p-3 max-h-64 overflow-y-auto hidden"></div>
-          <button id="btnUploadPdfData" class="hidden bg-emerald-600 hover:bg-emerald-700 text-white font-semibold px-4 py-2 rounded-lg text-sm">
-            Simpan ke Database
+        <div id="pdf-import-status" class="hidden rounded-xl p-4 border border-blue-200 bg-blue-50 text-blue-800 text-xs space-y-2">
+          <div id="pdf-preview-text"></div>
+          <button id="btnUploadPdfData" class="hidden px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-lg text-xs">
+            Simpan ke Database Supabase
           </button>
-          <p id="pdfStatus" class="text-sm"></p>
+        </div>
+
+        <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm flex flex-col sm:flex-row gap-3">
+          <input type="text" id="search-petani" placeholder="Cari nama petani atau NIK (16 digit)..." class="flex-1 rounded-xl border border-slate-300 px-4 py-2 text-sm focus:ring-2 focus:ring-emerald-500 outline-none" />
+          <select id="filter-petani-kelompok" class="rounded-xl border border-slate-300 px-3.5 py-2 text-sm bg-white focus:ring-2 focus:ring-emerald-500 outline-none">
+            <option value="ALL">Semua Kelompok</option>
+          </select>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-sm text-left">
+              <thead class="text-xs text-slate-500 uppercase bg-slate-50 border-b border-slate-100">
+                <tr>
+                  <th class="px-4 py-3">No</th>
+                  <th class="px-4 py-3">Kelompok Tani</th>
+                  <th class="px-4 py-3">Nama Petani & NIK</th>
+                  <th class="px-4 py-3 text-right">Urea (<span class="active-mt-label">MT1</span>)</th>
+                  <th class="px-4 py-3 text-right">NPK (<span class="active-mt-label">MT1</span>)</th>
+                  <th class="px-4 py-3 text-right">Organik (<span class="active-mt-label">MT1</span>)</th>
+                  <th class="px-4 py-3 text-center">Status</th>
+                </tr>
+              </thead>
+              <tbody id="petani-table-body" class="divide-y divide-slate-100"></tbody>
+            </table>
+          </div>
         </div>
       </section>
+
+      <!-- ==================== TAB 4: STOK GUDANG (ADMIN) ==================== -->
+      <section id="tab-stok" data-role="admin-only" class="tab-content hidden space-y-6">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div class="lg:col-span-5 bg-white rounded-2xl p-6 border border-slate-200 shadow-sm h-fit">
+            <h2 class="text-lg font-bold text-slate-800 mb-1">Tambah Stok Gudang</h2>
+            <p class="text-xs text-slate-500 mb-5">Input stok pupuk masuk dalam satuan <strong>Karung</strong> (1 Karung = 50 kg).</p>
+            <form id="form-stok-masuk" class="space-y-4">
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1.5">Jenis Pupuk</label>
+                <select id="stok-jenis" required class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-semibold focus:ring-2 focus:ring-emerald-500 outline-none bg-white">
+                  <option value="UREA">UREA</option>
+                  <option value="NPK">NPK</option>
+                  <option value="ORGANIK">ORGANIK</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1.5">Jumlah Karung</label>
+                <input type="number" id="stok-karung" min="1" step="1" required placeholder="Contoh: 40" class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-emerald-500 outline-none" />
+                <div class="mt-2 p-2.5 rounded-xl bg-emerald-50 text-emerald-800 text-xs font-medium flex justify-between">
+                  <span>Konversi Total Berat:</span>
+                  <span id="stok-preview-kg" class="font-bold">0 kg</span>
+                </div>
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1.5">Keterangan / Nomor DO</label>
+                <input type="text" id="stok-ket" placeholder="Contoh: Pengiriman DO #123" class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-emerald-500 outline-none" />
+              </div>
+              <button type="submit" class="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl shadow-sm transition text-sm">
+                + Simpan Stok Masuk
+              </button>
+            </form>
+          </div>
+
+          <div class="lg:col-span-7 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+            <div class="p-5 border-b border-slate-100">
+              <h2 class="text-base font-bold text-slate-800">Riwayat Mutasi Stok</h2>
+            </div>
+            <div class="overflow-x-auto max-h-[28rem] overflow-y-auto">
+              <table class="w-full text-sm text-left">
+                <thead class="text-xs text-slate-500 uppercase bg-slate-50 border-b border-slate-100 sticky top-0">
+                  <tr>
+                    <th class="px-4 py-3">Tanggal</th>
+                    <th class="px-4 py-3">Pupuk</th>
+                    <th class="px-4 py-3">Tipe</th>
+                    <th class="px-4 py-3 text-right">Jumlah</th>
+                    <th class="px-4 py-3">Keterangan</th>
+                  </tr>
+                </thead>
+                <tbody id="stok-history-body" class="divide-y divide-slate-100"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 5: JADWAL MUSIM TANAM (ADMIN) ==================== -->
+      <section id="tab-pengaturan" data-role="admin-only" class="tab-content hidden space-y-6">
+        <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm">
+          <h2 class="text-lg font-bold text-slate-800 mb-1">Pengaturan Jadwal Musim Tanam (MT 1, MT 2, MT 3)</h2>
+          <p class="text-xs text-slate-500 mb-6">Sistem menampilkan peringatan otomatis jika sisa waktu musim tanam aktif &le; 60 hari (2 bulan terakhir).</p>
+
+          <form id="form-musim" class="grid grid-cols-1 md:grid-cols-3 gap-5">
+            <div class="rounded-2xl border border-slate-200 p-5 space-y-3 bg-slate-50/50">
+              <div class="flex items-center justify-between">
+                <h3 class="font-bold text-slate-800">Musim Tanam 1 (MT 1)</h3>
+                <span class="text-xs px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-semibold">Periode 1</span>
+              </div>
+              <div>
+                <label class="block text-xs font-medium text-slate-600 mb-1">Tanggal Mulai</label>
+                <input type="date" id="mt1-start" required class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white" />
+              </div>
+              <div>
+                <label class="block text-xs font-medium text-slate-600 mb-1">Tanggal Berakhir</label>
+                <input type="date" id="mt1-end" required class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white" />
+              </div>
+            </div>
+
+            <div class="rounded-2xl border border-slate-200 p-5 space-y-3 bg-slate-50/50">
+              <div class="flex items-center justify-between">
+                <h3 class="font-bold text-slate-800">Musim Tanam 2 (MT 2)</h3>
+                <span class="text-xs px-2 py-0.5 rounded-full bg-blue-100 text-blue-700 font-semibold">Periode 2</span>
+              </div>
+              <div>
+                <label class="block text-xs font-medium text-slate-600 mb-1">Tanggal Mulai</label>
+                <input type="date" id="mt2-start" required class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white" />
+              </div>
+              <div>
+                <label class="block text-xs font-medium text-slate-600 mb-1">Tanggal Berakhir</label>
+                <input type="date" id="mt2-end" required class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white" />
+              </div>
+            </div>
+
+            <div class="rounded-2xl border border-slate-200 p-5 space-y-3 bg-slate-50/50">
+              <div class="flex items-center justify-between">
+                <h3 class="font-bold text-slate-800">Musim Tanam 3 (MT 3)</h3>
+                <span class="text-xs px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 font-semibold">Periode 3</span>
+              </div>
+              <div>
+                <label class="block text-xs font-medium text-slate-600 mb-1">Tanggal Mulai</label>
+                <input type="date" id="mt3-start" required class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white" />
+              </div>
+              <div>
+                <label class="block text-xs font-medium text-slate-600 mb-1">Tanggal Berakhir</label>
+                <input type="date" id="mt3-end" required class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white" />
+              </div>
+            </div>
+
+            <div class="md:col-span-3 flex justify-end pt-2">
+              <button type="submit" class="px-6 py-2.5 rounded-xl text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 shadow-sm transition">
+                Simpan Jadwal Musim Tanam
+              </button>
+            </div>
+          </form>
+        </div>
+      </section>
+
     </main>
+
+    <footer class="bg-white border-t border-slate-200 py-4 mt-8">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 text-center text-xs text-slate-400">
+        SiPupuk Bersubsidi &bull; KDKMP Padalarang &bull; Realtime Supabase Sync
+      </div>
+    </footer>
   </div>
 
   <script src="config.js"></script>
