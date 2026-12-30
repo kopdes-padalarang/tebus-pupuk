@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>PupukPadalarang - Pencatatan Stok Pupuk Bersubsidi & e-RDKK</title>
+  <title>SiPupuk - Pencatatan Stok Pupuk Bersubsidi & e-RDKK 2026</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
@@ -67,8 +67,8 @@
           </svg>
         </div>
         <div>
-          <h1 class="text-2xl font-bold text-emerald-800 tracking-tight">PupukPadalarang</h1>
-          <p class="text-xs text-slate-500">KDKMP Padalarang &bull; e-RDKK</p>
+          <h1 class="text-2xl font-bold text-emerald-800 tracking-tight">SiPupuk</h1>
+          <p class="text-xs text-slate-500">KDKMP Padalarang &bull; e-RDKK 2026</p>
         </div>
       </div>
 
@@ -122,7 +122,7 @@
             </svg>
           </div>
           <div>
-            <h1 class="text-xl font-bold tracking-tight leading-tight">PupukPadalarang e-RDKK</h1>
+            <h1 class="text-xl font-bold tracking-tight leading-tight">SiPupuk e-RDKK 2026</h1>
             <p class="text-xs text-emerald-200" id="headerSubtitle">Kios RT0000096465 - KDKMP PADALARANG</p>
           </div>
         </div>
@@ -184,7 +184,7 @@
         <div id="season-banner" class="rounded-2xl p-4 sm:p-5 border flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm"></div>
 
         <!-- Summary Cards per Jenis Pupuk -->
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-4" id="fertilizer-summary-grid"></div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4" id="fertilizer-summary-grid"></div>
 
         <!-- Overall Progress -->
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -280,7 +280,6 @@
                   <th class="px-4 py-3">Petani & NIK</th>
                   <th class="px-3 py-3 text-right">Sisa Urea</th>
                   <th class="px-3 py-3 text-right">Sisa NPK</th>
-                  <th class="px-3 py-3 text-right">Sisa Organik</th>
                   <th class="px-3 py-3 text-center">Status</th>
                   <th data-role="admin-only" class="px-4 py-3 text-right">Aksi Cepat</th>
                 </tr>
@@ -322,7 +321,7 @@
                   </div>
                   <span id="info-kelompok" class="px-2 py-0.5 rounded-full bg-emerald-200/70 text-emerald-900 font-semibold text-[11px]">-</span>
                 </div>
-                <div class="grid grid-cols-3 gap-2 pt-2 border-t border-emerald-200">
+                <div class="grid grid-cols-2 gap-2 pt-2 border-t border-emerald-200">
                   <div class="bg-white rounded-lg p-2 border border-emerald-100 text-center">
                     <div class="text-[10px] font-semibold text-slate-500">SISA UREA</div>
                     <div id="info-sisa-urea" class="text-sm font-bold text-blue-700">0 kg</div>
@@ -330,10 +329,6 @@
                   <div class="bg-white rounded-lg p-2 border border-emerald-100 text-center">
                     <div class="text-[10px] font-semibold text-slate-500">SISA NPK</div>
                     <div id="info-sisa-npk" class="text-sm font-bold text-emerald-700">0 kg</div>
-                  </div>
-                  <div class="bg-white rounded-lg p-2 border border-emerald-100 text-center">
-                    <div class="text-[10px] font-semibold text-slate-500">SISA ORGANIK</div>
-                    <div id="info-sisa-organik" class="text-sm font-bold text-amber-700">0 kg</div>
                   </div>
                 </div>
               </div>
@@ -343,7 +338,6 @@
                 <select id="tx-jenis" required class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-semibold focus:ring-2 focus:ring-emerald-500 outline-none bg-white">
                   <option value="UREA">UREA</option>
                   <option value="NPK">NPK</option>
-                  <option value="ORGANIK">ORGANIK</option>
                 </select>
               </div>
 
@@ -400,7 +394,6 @@
                 <select id="manual-transfer-jenis" class="rounded-xl border border-slate-300 px-2.5 py-2 text-xs font-semibold bg-slate-50">
                   <option value="UREA">UREA</option>
                   <option value="NPK">NPK</option>
-                  <option value="ORGANIK">ORGANIK</option>
                 </select>
                 <button onclick="window.openKarungToCadangan()" class="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white text-xs font-semibold rounded-xl shadow-sm whitespace-nowrap transition">
                   Buka 1 Karung (50 kg)
@@ -416,7 +409,6 @@
                     <option value="ALL">Semua Pupuk</option>
                     <option value="UREA">UREA</option>
                     <option value="NPK">NPK</option>
-                    <option value="ORGANIK">ORGANIK</option>
                   </select>
                 </div>
               </div>
@@ -443,14 +435,14 @@
       <section id="tab-petani" data-role="admin-only" class="tab-content hidden space-y-6">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <h2 class="text-lg font-bold text-slate-800">Data Petani e-RDKK & Import PDF</h2>
+            <h2 class="text-lg font-bold text-slate-800">Data Petani e-RDKK 2026 & Import PDF</h2>
             <p class="text-xs text-slate-500">Ekstrak otomatis <b>Kelompok Tani</b>, <b>NIK</b>, dan <b>Nama</b> dari PDF e-RDKK ke Supabase.</p>
           </div>
           <div class="flex flex-wrap gap-2">
             <label class="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-xl shadow-sm transition flex items-center gap-2 cursor-pointer">
               <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>
               Import PDF (e-RDKK)
-              <input type="file" id="pdf-import-input" accept="application/pdf" multiple class="hidden" />
+              <input type="file" id="pdf-import-input" accept="application/pdf" class="hidden" />
             </label>
           </div>
         </div>
@@ -479,7 +471,6 @@
                   <th class="px-4 py-3">Nama Petani & NIK</th>
                   <th class="px-4 py-3 text-right">Urea (<span class="active-mt-label">MT1</span>)</th>
                   <th class="px-4 py-3 text-right">NPK (<span class="active-mt-label">MT1</span>)</th>
-                  <th class="px-4 py-3 text-right">Organik (<span class="active-mt-label">MT1</span>)</th>
                   <th class="px-4 py-3 text-center">Status</th>
                 </tr>
               </thead>
@@ -501,7 +492,6 @@
                 <select id="stok-jenis" required class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-semibold focus:ring-2 focus:ring-emerald-500 outline-none bg-white">
                   <option value="UREA">UREA</option>
                   <option value="NPK">NPK</option>
-                  <option value="ORGANIK">ORGANIK</option>
                 </select>
               </div>
               <div>
@@ -550,7 +540,7 @@
           <h2 class="text-lg font-bold text-slate-800 mb-1">Pengaturan Jadwal Musim Tanam (MT 1, MT 2, MT 3)</h2>
           <p class="text-xs text-slate-500 mb-6">Sistem menampilkan peringatan otomatis jika sisa waktu musim tanam aktif &le; 60 hari (2 bulan terakhir).</p>
 
-          <form id="form-musim" class="grid grid-cols-1 md:grid-cols-3 gap-5">
+          <form id="form-musim" class="grid grid-cols-1 md:grid-cols-2 gap-5">
             <div class="rounded-2xl border border-slate-200 p-5 space-y-3 bg-slate-50/50">
               <div class="flex items-center justify-between">
                 <h3 class="font-bold text-slate-800">Musim Tanam 1 (MT 1)</h3>
@@ -609,7 +599,7 @@
 
     <footer class="bg-white border-t border-slate-200 py-4 mt-8">
       <div class="max-w-7xl mx-auto px-4 sm:px-6 text-center text-xs text-slate-400">
-        PupukPadalarang Bersubsidi &bull; KDKMP Padalarang &bull; Realtime Supabase Sync
+        SiPupuk Bersubsidi &bull; KDKMP Padalarang &bull; Realtime Supabase Sync
       </div>
     </footer>
   </div>

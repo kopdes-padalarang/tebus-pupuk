@@ -9,7 +9,7 @@
       'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
   }
 
-  const FERTILIZERS = ['UREA', 'NPK', 'ORGANIK'];
+  const FERTILIZERS = ['UREA', 'NPK'];
   const QUEUE_KEY = 'sipupuk_pending_queue_v1';
 
   let currentUser = null;
@@ -305,21 +305,21 @@
           nama: r.nama || '',
           kelompok: r.kelompok_tani || 'TANPA KELOMPOK',
           u: { kuota: 0, terpakai: 0, sisa: 0 },
-          n: { kuota: 0, terpakai: 0, sisa: 0 },
-          o: { kuota: 0, terpakai: 0, sisa: 0 }
+          n: { kuota: 0, terpakai: 0, sisa: 0 }
         };
       }
       const p = map[r.petani_id];
-      const target = r.jenis_pupuk === 'UREA' ? p.u : (r.jenis_pupuk === 'NPK' ? p.n : p.o);
+      if (!FERTILIZERS.includes(r.jenis_pupuk)) return;
+      const target = r.jenis_pupuk === 'UREA' ? p.u : p.n;
       target.kuota += Number(r.kuota_kg || 0);
       target.terpakai += Number(r.terpakai_kg || 0);
       target.sisa += Number(r.sisa_kuota_kg || 0);
     });
 
     return Object.values(map).map((p) => {
-      const totalKuota = p.u.kuota + p.n.kuota + p.o.kuota;
-      const totalTerpakai = p.u.terpakai + p.n.terpakai + p.o.terpakai;
-      const totalSisa = p.u.sisa + p.n.sisa + p.o.sisa;
+      const totalKuota = p.u.kuota + p.n.kuota;
+      const totalTerpakai = p.u.terpakai + p.n.terpakai;
+      const totalSisa = p.u.sisa + p.n.sisa;
       let status = 'BELUM';
       if (totalKuota > 0 && totalSisa <= 0) status = 'LUNAS';
       else if (totalTerpakai > 0 && totalSisa > 0) status = 'SEBAGIAN';
@@ -348,8 +348,7 @@
   function renderDashboard(summaryList) {
     const colorMap = {
       UREA: { border: 'border-blue-200', badge: 'bg-blue-100 text-blue-700', text: 'text-blue-700' },
-      NPK: { border: 'border-emerald-200', badge: 'bg-emerald-100 text-emerald-700', text: 'text-emerald-700' },
-      ORGANIK: { border: 'border-amber-200', badge: 'bg-amber-100 text-amber-700', text: 'text-amber-700' }
+      NPK: { border: 'border-emerald-200', badge: 'bg-emerald-100 text-emerald-700', text: 'text-emerald-700' }
     };
 
     let totalCadanganKg = 0;
@@ -508,12 +507,11 @@
           </td>
           <td class="px-3 py-3 text-right font-medium text-blue-700">${fmtKg(p.u.sisa)} kg</td>
           <td class="px-3 py-3 text-right font-medium text-emerald-700">${fmtKg(p.n.sisa)} kg</td>
-          <td class="px-3 py-3 text-right font-medium text-amber-700">${fmtKg(p.o.sisa)} kg</td>
           <td class="px-3 py-3 text-center">${badge}</td>
           ${isAdmin ? `<td class="px-4 py-3 text-right"><button type="button" data-quick-tebus="${escapeHtml(p.id)}" class="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-lg text-xs font-semibold transition">Tebus</button></td>` : ''}
         </tr>
       `;
-    }).join('') || `<tr><td colspan="${isAdmin ? 7 : 6}" class="px-5 py-8 text-center text-xs text-slate-400">Tidak ada petani yang cocok.</td></tr>`;
+    }).join('') || `<tr><td colspan="${isAdmin ? 6 : 5}" class="px-5 py-8 text-center text-xs text-slate-400">Tidak ada petani yang cocok.</td></tr>`;
 
     if (isAdmin) {
       el('warning-table-body').querySelectorAll('[data-quick-tebus]').forEach((btn) => {
@@ -565,7 +563,6 @@
     el('info-kelompok').textContent = p.kelompok_tani || '-';
     el('info-sisa-urea').textContent = `${fmtKg(sum?.u.sisa || 0)} kg`;
     el('info-sisa-npk').textContent = `${fmtKg(sum?.n.sisa || 0)} kg`;
-    el('info-sisa-organik').textContent = `${fmtKg(sum?.o.sisa || 0)} kg`;
     box.classList.remove('hidden');
   }
 
@@ -593,7 +590,6 @@
           <div class="text-right text-[10px] leading-tight shrink-0">
             <div class="text-blue-700 font-semibold">U: ${fmtKg(s?.u.sisa || 0)}</div>
             <div class="text-emerald-700 font-semibold">N: ${fmtKg(s?.n.sisa || 0)}</div>
-            <div class="text-amber-700 font-semibold">O: ${fmtKg(s?.o.sisa || 0)}</div>
           </div>
         </button>
       `;
@@ -641,7 +637,7 @@
     if (!id) return showToast('Pilih petani terlebih dahulu', 'warning');
     const sum = buildPetaniSummary().find((x) => x.id === id);
     const j = el('tx-jenis').value;
-    const sisa = j === 'UREA' ? sum?.u.sisa : (j === 'NPK' ? sum?.n.sisa : sum?.o.sisa);
+    const sisa = j === 'UREA' ? sum?.u.sisa : sum?.n.sisa;
     el('tx-jumlah').value = sisa || 0;
   };
   window.autoCalcCadangan = () => {
@@ -691,11 +687,10 @@
           </td>
           <td class="px-4 py-3 text-right text-xs"><strong class="text-blue-700">${fmtKg(s?.u.sisa || 0)}</strong> / ${fmtKg(s?.u.kuota || 0)}</td>
           <td class="px-4 py-3 text-right text-xs"><strong class="text-emerald-700">${fmtKg(s?.n.sisa || 0)}</strong> / ${fmtKg(s?.n.kuota || 0)}</td>
-          <td class="px-4 py-3 text-right text-xs"><strong class="text-amber-700">${fmtKg(s?.o.sisa || 0)}</strong> / ${fmtKg(s?.o.kuota || 0)}</td>
           <td class="px-4 py-3 text-center">${badge}</td>
         </tr>
       `;
-    }).join('') || `<tr><td colspan="7" class="px-5 py-8 text-center text-xs text-slate-400">Tidak ada petani yang cocok.</td></tr>`;
+    }).join('') || `<tr><td colspan="6" class="px-5 py-8 text-center text-xs text-slate-400">Tidak ada petani yang cocok.</td></tr>`;
   }
 
   function renderMutasiTable() {
@@ -928,7 +923,7 @@
     }
 
     const sum = buildPetaniSummary().find((x) => x.id === petaniId);
-    const sisaKuota = jenis === 'UREA' ? (sum?.u.sisa || 0) : (jenis === 'NPK' ? (sum?.n.sisa || 0) : (sum?.o.sisa || 0));
+    const sisaKuota = jenis === 'UREA' ? (sum?.u.sisa || 0) : (sum?.n.sisa || 0);
     const s = stokRows.find((x) => x.jenis_pupuk === jenis) || { stok_cadangan_kg: 0 };
     const cadAwal = Number(s.stok_cadangan_kg || 0);
 
@@ -984,7 +979,7 @@
     }
 
     const sum = buildPetaniSummary().find((x) => x.id === petaniId);
-    const sisaKuota = jenis === 'UREA' ? Number(sum?.u.sisa || 0) : (jenis === 'NPK' ? Number(sum?.n.sisa || 0) : Number(sum?.o.sisa || 0));
+    const sisaKuota = jenis === 'UREA' ? Number(sum?.u.sisa || 0) : Number(sum?.n.sisa || 0);
     const stokJenis = stokRows.find((x) => x.jenis_pupuk === jenis) || { stok_cadangan_kg: 0 };
     const cadAwal = Number(stokJenis.stok_cadangan_kg || 0);
 
@@ -1269,14 +1264,13 @@
 
             const urea = { MT1: nums[0] || 0, MT2: nums[1] || 0, MT3: nums[2] || 0 };
             const npk = { MT1: nums[4] || 0, MT2: nums[5] || 0, MT3: nums[6] || 0 };
-            const organik = { MT1: nums[12] || 0, MT2: nums[13] || 0, MT3: nums[14] || 0 };
 
             parsedPdfRows.push({
               nik,
               nama,
               kelompok_tani: lastKelompok,
               luas_tanam_ha,
-              kuota: { UREA: urea, NPK: npk, ORGANIK: organik }
+              kuota: { UREA: urea, NPK: npk }
             });
             fileCount += 1;
           }
@@ -1298,7 +1292,7 @@
     }
     if (parsedPdfRows.length) {
       previewHtml += `<br><br><b>Contoh data:</b><br>` + parsedPdfRows.slice(0, 5).map((r) =>
-        `${escapeHtml(r.nik)} — ${escapeHtml(r.nama)} (${escapeHtml(r.kelompok_tani)}) | MT1: U=${r.kuota.UREA.MT1}, N=${r.kuota.NPK.MT1}, O=${r.kuota.ORGANIK.MT1}`
+        `${escapeHtml(r.nik)} — ${escapeHtml(r.nama)} (${escapeHtml(r.kelompok_tani)}) | MT1: U=${r.kuota.UREA.MT1}, N=${r.kuota.NPK.MT1}`
       ).join('<br>');
     }
     if (failedFiles.length) {
