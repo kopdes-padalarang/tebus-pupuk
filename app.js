@@ -70,6 +70,13 @@
     return Number(n || 0).toLocaleString('id-ID', { maximumFractionDigits: 2 });
   }
 
+  function parseIdNumber(str) {
+    if (!str) return 0;
+    const s = String(str).trim().replace(/\./g, '').replace(',', '.');
+    const n = Number(s);
+    return Number.isFinite(n) ? n : 0;
+  }
+
   function formatDateID(dateStr) {
     if (!dateStr) return '-';
     const d = new Date(dateStr.includes('T') ? dateStr : dateStr + 'T00:00:00');
@@ -792,7 +799,6 @@
   }
 
   // ==================== EVENT LISTENERS ====================
-  // Toggle Password
   el('btnTogglePassword').addEventListener('click', () => {
     const pw = el('loginPassword');
     const isHidden = pw.type === 'password';
@@ -802,7 +808,6 @@
     el('btnTogglePassword').setAttribute('aria-label', isHidden ? 'Sembunyikan password' : 'Lihat password');
   });
 
-  // Login
   el('loginForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     const btn = el('btnLogin');
@@ -824,14 +829,12 @@
     }
   });
 
-  // Logout
   el('btnLogout').addEventListener('click', async () => {
     if (realtimeChannel) sb.removeChannel(realtimeChannel);
     await sb.auth.signOut();
     location.reload();
   });
 
-  // Ganti Musim Tanam
   el('header-mt-select').addEventListener('change', async (e) => {
     activeMT = e.target.value;
     await loadMonitoring();
@@ -839,17 +842,14 @@
     showToast(`Beralih ke ${activeMT.replace('MT', 'MT ')}`, 'success');
   });
 
-  // Filter & Search Dashboard
   ['dash-filter-kelompok', 'dash-filter-status', 'dash-sort'].forEach((id) => {
     el(id).addEventListener('change', () => renderDashboard(buildPetaniSummary()));
   });
   el('warning-search').addEventListener('input', debounce(() => renderDashboard(buildPetaniSummary()), 180));
 
-  // Filter Petani
   el('filter-petani-kelompok').addEventListener('change', () => renderPetaniTable(buildPetaniSummary()));
   el('search-petani').addEventListener('input', debounce(() => renderPetaniTable(buildPetaniSummary()), 180));
 
-  // Filter Transaksi
   el('filter-tx-jenis').addEventListener('change', renderTransaksiPanel);
   el('tx-jenis').addEventListener('change', renderTransaksiPanel);
   el('tx-sumber').addEventListener('change', () => {
@@ -934,7 +934,6 @@
     if (!curr || Number(curr.stok_gudang_kg) < 50) return showToast(`Stok gudang ${jenis} kurang dari 50 kg!`, 'error');
 
     showConfirm(`Buka 1 Karung ${jenis} (50 kg)?`, `50 kg ${jenis} dipindahkan dari Gudang ke Stok Cadangan.`, async () => {
-      // Utamakan RPC atomik jika tersedia di Supabase
       const { error: rpcErr } = await sb.rpc('buka_karung_cadangan', {
         p_jenis_pupuk: jenis,
         p_jumlah_kg: 50,
@@ -946,7 +945,6 @@
       }
 
       if (rpcErr) {
-        // Fallback jika RPC belum dibuat
         const { error: updErr } = await sb.from('stok_pupuk').update({
           stok_gudang_kg: Number(curr.stok_gudang_kg) - 50,
           stok_cadangan_kg: Number(curr.stok_cadangan_kg) + 50,
@@ -1072,49 +1070,197 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
 
-  // Import PDF e-RDKK (XSS-safe preview)
+  // ==================== IMPORT PDF e-RDKK (KELOMPOK + KUOTA MT1/MT2/MT3) ====================
+  function extractKelompokTani(fullText, fallbackValue) {
+    const m = fullText.match(/Kelompok\s*Tani\s*\|\s*:?\s*([0-9A-Za-z.\s-]+?)(?=\s*Subsektor|\s*Komoditas|\s*Kios|$)/i)
+      || fullText.match(/Kelompok\s*Tani\s*[:|]?\s*([0-9A-Za-z.\s-]+?)(?=\s*Subsektor|\s*Komoditas|\s*Kios|$)/i);
+    if (m && m[1]) {
+      const cleaned = m[1].replace(/^[:|\s]+/, '').replace(/\s+/g, ' ').trim();
+      if (cleaned) return cleaned;
+    }
+    return fallbackValue || 'TIDAK TERDETEKSI';
+  }
+
+  function groupPdfItemsIntoRows(items) {
+    const lines = [];
+    const sorted = [...items].sort((a, b) => {
+      const dy = Math.abs(b.transform[5] - a.transform[5]);
+      if (dy > 4) return b.transform[5] - a.transform[5];
+      return a.transform[4] - b.transform[4];
+    });
+    for (const it of sorted) {
+      const str = (it.str || '').trim();
+      if (!str) continue;
+      const y = it.transform[5];
+      const x = it.transform[4];
+      let line = lines.find((l) => Math.abs(l.y - y) <= 4);
+      if (!line) {
+        line = { y, items: [] };
+        lines.push(line);
+      }
+      line.items.push({ x, str });
+    }
+    return lines.map((l) => {
+      l.items.sort((a, b) => a.x - b.x);
+      return l.items.map((it) => it.str).join(' ');
+    });
+  }
+
+  function chunkArray(arr, size = 300) {
+    const out = [];
+    for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size));
+    return out;
+  }
+
   el('pdf-import-input').addEventListener('change', async (e) => {
-    const file = e.target.files[0];
-    if (!file || !window.pdfjsLib) return;
+    const files = Array.from(e.target.files || []);
+    if (!files.length || !window.pdfjsLib) return;
     const statusBox = el('pdf-import-status');
     statusBox.classList.remove('hidden');
-    el('pdf-preview-text').textContent = `Membaca "${file.name}"...`;
+    el('btnUploadPdfData').classList.add('hidden');
+    parsedPdfRows = [];
 
-    try {
-      const buf = await file.arrayBuffer();
-      const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
-      parsedPdfRows = [];
-      for (let i = 1; i <= pdf.numPages; i++) {
-        const page = await pdf.getPage(i);
-        const tc = await page.getTextContent();
-        const text = tc.items.map((it) => it.str).join(' ');
-        const mKel = text.match(/Kelompok\s*Tani\s*[:|]\s*([0-9A-Za-z\s]+?)(?=Subsektor|Komoditas|Kios|$)/i);
-        const kelompok = mKel ? mKel[1].trim() : 'TIDAK TERDETEKSI';
-        const reNik = /(\d{16})\s+([A-Z.\s']{2,40}?)(?=\s+\d+[.,]\d{3}|\s+\d{16}|$)/g;
-        let m;
-        while ((m = reNik.exec(text)) !== null) {
-          parsedPdfRows.push({ nik: m[1], nama: m[2].trim(), kelompok_tani: kelompok });
+    const summaryPerFile = [];
+    const failedFiles = [];
+
+    for (let fIdx = 0; fIdx < files.length; fIdx++) {
+      const file = files[fIdx];
+      el('pdf-preview-text').textContent = `Membaca file ${fIdx + 1}/${files.length}: "${file.name}"...`;
+
+      try {
+        const buf = await file.arrayBuffer();
+        const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+        let lastKelompok = 'TIDAK TERDETEKSI';
+        let fileCount = 0;
+
+        for (let i = 1; i <= pdf.numPages; i++) {
+          const page = await pdf.getPage(i);
+          const tc = await page.getTextContent();
+          const flatText = tc.items.map((it) => it.str).join(' ');
+          lastKelompok = extractKelompokTani(flatText, lastKelompok);
+
+          const rowLines = groupPdfItemsIntoRows(tc.items);
+          for (const rowText of rowLines) {
+            const m = rowText.match(/(\d{16})\s+([A-Z.'\s]+?)\s+(\d+[.,]\d{3})\s+(.+)$/);
+            if (!m) continue;
+            const nik = m[1];
+            const nama = m[2].replace(/\s+/g, ' ').trim();
+            const luas_tanam_ha = parseIdNumber(m[3]);
+            const nums = (m[4].match(/\d{1,3}(?:\.\d{3})*|\d+/g) || []).map(parseIdNumber);
+
+            const urea = { MT1: nums[0] || 0, MT2: nums[1] || 0, MT3: nums[2] || 0 };
+            const npk = { MT1: nums[4] || 0, MT2: nums[5] || 0, MT3: nums[6] || 0 };
+            const organik = { MT1: nums[12] || 0, MT2: nums[13] || 0, MT3: nums[14] || 0 };
+
+            parsedPdfRows.push({
+              nik,
+              nama,
+              kelompok_tani: lastKelompok,
+              luas_tanam_ha,
+              kuota: { UREA: urea, NPK: npk, ORGANIK: organik }
+            });
+            fileCount += 1;
+          }
         }
+        summaryPerFile.push(`&bull; ${escapeHtml(file.name)}: <b>${fileCount} petani</b> (${escapeHtml(lastKelompok)})`);
+      } catch (err) {
+        failedFiles.push(`${escapeHtml(file.name)} (${escapeHtml(err?.message || 'File tidak valid')})`);
       }
-      el('pdf-preview-text').innerHTML = `<b>Ditemukan ${parsedPdfRows.length} baris petani:</b><br>` +
-        parsedPdfRows.slice(0, 8).map((r) => `${escapeHtml(r.nik)} — ${escapeHtml(r.nama)} (${escapeHtml(r.kelompok_tani)})`).join('<br>');
-      el('btnUploadPdfData').classList.toggle('hidden', parsedPdfRows.length === 0);
-    } catch (err) {
-      el('pdf-preview-text').textContent = 'Gagal membaca PDF: ' + (err?.message || 'File tidak valid');
-      el('btnUploadPdfData').classList.add('hidden');
     }
+
+    const unikMap = new Map();
+    parsedPdfRows.forEach((r) => unikMap.set(r.nik, r));
+    parsedPdfRows = Array.from(unikMap.values());
+
+    let previewHtml = `<b>Total terbaca: ${parsedPdfRows.length} petani unik dari ${files.length} PDF.</b><br>`;
+    if (summaryPerFile.length) {
+      previewHtml += summaryPerFile.slice(0, 10).join('<br>');
+      if (summaryPerFile.length > 10) previewHtml += `<br>...dan ${summaryPerFile.length - 10} file lainnya.`;
+    }
+    if (parsedPdfRows.length) {
+      previewHtml += `<br><br><b>Contoh data:</b><br>` + parsedPdfRows.slice(0, 5).map((r) =>
+        `${escapeHtml(r.nik)} — ${escapeHtml(r.nama)} (${escapeHtml(r.kelompok_tani)}) | MT1: U=${r.kuota.UREA.MT1}, N=${r.kuota.NPK.MT1}, O=${r.kuota.ORGANIK.MT1}`
+      ).join('<br>');
+    }
+    if (failedFiles.length) {
+      previewHtml += `<br><br><span class="text-red-700 font-semibold">Gagal dibaca (${failedFiles.length}):</span><br>${failedFiles.join('<br>')}`;
+    }
+
+    el('pdf-preview-text').innerHTML = previewHtml;
+    el('btnUploadPdfData').classList.toggle('hidden', parsedPdfRows.length === 0);
   });
 
   el('btnUploadPdfData').addEventListener('click', async () => {
     if (!parsedPdfRows.length) return;
+    if (!mtMap.MT1 || !mtMap.MT2 || !mtMap.MT3) {
+      return showToast('Atur jadwal MT 1, MT 2, dan MT 3 dulu di tab Jadwal Musim Tanam agar kuota bisa disimpan!', 'warning');
+    }
+
     const btn = el('btnUploadPdfData');
-    setButtonLoading(btn, true, 'Menyimpan...');
+    setButtonLoading(btn, true, 'Menyimpan petani & kuota...');
     try {
-      const payload = parsedPdfRows.map((r) => ({ ...r, kios_id: currentProfile.kios_id }));
-      const { error } = await sb.from('petani').upsert(payload, { onConflict: 'kios_id,nik' });
-      if (error) return showToast('Gagal upload: ' + error.message, 'error');
-      showToast(`${payload.length} data petani berhasil disimpan!`, 'success');
+      // 1. Upsert data petani per batch (chunk 300)
+      const petaniPayload = parsedPdfRows.map((r) => ({
+        kios_id: currentProfile.kios_id,
+        nik: r.nik,
+        nama: r.nama,
+        kelompok_tani: r.kelompok_tani,
+        luas_tanam_ha: r.luas_tanam_ha
+      }));
+      for (const batch of chunkArray(petaniPayload, 300)) {
+        const { error: petaniErr } = await sb
+          .from('petani')
+          .upsert(batch, { onConflict: 'kios_id,nik' });
+        if (petaniErr) return showToast('Gagal upload petani: ' + petaniErr.message, 'error');
+      }
+
+      // 2. Ambil id petani hasil upsert per batch (chunk 300)
+      const nikToId = {};
+      const allNiks = parsedPdfRows.map((r) => r.nik);
+      for (const nikBatch of chunkArray(allNiks, 300)) {
+        const { data: petaniDb, error: fetchErr } = await sb
+          .from('petani')
+          .select('id, nik')
+          .eq('kios_id', currentProfile.kios_id)
+          .in('nik', nikBatch);
+        if (fetchErr) return showToast('Gagal mengambil ID petani: ' + fetchErr.message, 'error');
+        (petaniDb || []).forEach((p) => { nikToId[p.nik] = p.id; });
+      }
+
+      // 3. Susun & upsert kuota_mt per batch (chunk 400)
+      const kuotaPayload = [];
+      for (const r of parsedPdfRows) {
+        const petaniId = nikToId[r.nik];
+        if (!petaniId) continue;
+        for (const mtKode of ['MT1', 'MT2', 'MT3']) {
+          const mtObj = mtMap[mtKode];
+          if (!mtObj) continue;
+          for (const jenis of FERTILIZERS) {
+            kuotaPayload.push({
+              kios_id: currentProfile.kios_id,
+              petani_id: petaniId,
+              musim_tanam_id: mtObj.id,
+              jenis_pupuk: jenis,
+              kuota_kg: Number(r.kuota?.[jenis]?.[mtKode] || 0)
+            });
+          }
+        }
+      }
+
+      const kuotaBatches = chunkArray(kuotaPayload, 400);
+      for (let b = 0; b < kuotaBatches.length; b++) {
+        btn.innerHTML = escapeHtml(`Menyimpan kuota ${b + 1}/${kuotaBatches.length}...`);
+        const { error: kuotaErr } = await sb
+          .from('kuota_mt')
+          .upsert(kuotaBatches[b], { onConflict: 'petani_id,musim_tanam_id,jenis_pupuk' });
+        if (kuotaErr) {
+          return showToast('Petani tersimpan, tetapi gagal simpan kuota_mt: ' + kuotaErr.message, 'error');
+        }
+      }
+
+      showToast(`${parsedPdfRows.length} petani & ${kuotaPayload.length} baris kuota MT1-MT3 berhasil disimpan!`, 'success');
       el('btnUploadPdfData').classList.add('hidden');
+      el('pdf-import-input').value = '';
       await muatSemuaData();
     } finally {
       setButtonLoading(btn, false);
